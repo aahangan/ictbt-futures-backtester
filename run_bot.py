@@ -65,10 +65,15 @@ def main():
     ap.add_argument("--replay", metavar="START_DATE")
     ap.add_argument("--poll", type=float, default=None, help="seconds between polls")
     ap.add_argument("--until", metavar="HH:MM", help="exit cleanly at this ET time (for scheduled runs)")
+    ap.add_argument("--not-before", metavar="YYYY-MM-DD", help="exit immediately before this date (ET); "
+                    "lets a weekday schedule start on a later day")
     ap.add_argument("--profile", choices=list(PROFILES), default="standard",
                     help="risk profile: standard (1%%), evaluation ($200), evaluation_fast ($2,000)")
     args = ap.parse_args()
     load_dotenv()
+    if args.not_before and now_et().date() < pd.Timestamp(args.not_before).date():
+        print(f"{now_et():%Y-%m-%d %H:%M} ET: scheduled to start on {args.not_before}; not running today.")
+        return
     cfg, max_contracts = PROFILES[args.profile]()
     bcfg = BotConfig(log_dir=str(ROOT / "bot_logs"), kill_file=str(ROOT / "KILL"), max_contracts=max_contracts)
     print(f"Risk profile: {args.profile}")

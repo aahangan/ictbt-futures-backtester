@@ -1,7 +1,7 @@
 #!/bin/bash
 # Run the paper bot automatically every weekday (macOS launchd).
 #
-#   scripts/schedule_paper_bot.sh install [profile]   # 9:15-16:15 ET Mon-Fri; profile defaults to standard
+#   scripts/schedule_paper_bot.sh install [profile] [YYYY-MM-DD]   # 9:15-16:15 ET Mon-Fri, optionally from a date
 #   scripts/schedule_paper_bot.sh uninstall
 #   scripts/schedule_paper_bot.sh status
 #
@@ -12,6 +12,7 @@ set -euo pipefail
 
 LABEL="com.ictbt.paperbot"
 PROFILE="${2:-standard}"
+START_DATE="${3:-}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 
@@ -33,7 +34,7 @@ print(l.hour, l.minute)")
     echo '  <key>ProgramArguments</key><array>'
     echo '    <string>/usr/bin/caffeinate</string><string>-i</string>'
     echo "    <string>$ROOT/.venv/bin/python</string><string>-u</string><string>$ROOT/run_bot.py</string>"
-    echo "    <string>--mode</string><string>paper</string><string>--until</string><string>16:15</string><string>--profile</string><string>$PROFILE</string>"
+    echo "    <string>--mode</string><string>paper</string><string>--until</string><string>16:15</string><string>--profile</string><string>$PROFILE</string>${START_DATE:+<string>--not-before</string><string>$START_DATE</string>}"
     echo '  </array>'
     echo '  <key>StartCalendarInterval</key><array>'
     for d in 1 2 3 4 5; do
@@ -47,7 +48,8 @@ print(l.hour, l.minute)")
   plutil -lint "$PLIST" >/dev/null
   launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
   launchctl bootstrap "gui/$(id -u)" "$PLIST"
-  printf 'Installed: paper bot (%s) starts Mon-Fri at %02d:%02d local (09:15 ET), stops 16:15 ET.\n' "$PROFILE" "$HH" "$MM"
+  printf 'Installed: paper bot (%s) starts Mon-Fri at %02d:%02d local (09:15 ET), stops 16:15 ET%s.\n' \
+    "$PROFILE" "$HH" "$MM" "${START_DATE:+, beginning $START_DATE}"
   echo "Log: $ROOT/bot_logs/scheduled.log   Journal: $ROOT/bot_logs/journal.jsonl"
   ;;
 uninstall)

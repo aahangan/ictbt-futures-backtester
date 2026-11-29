@@ -21,6 +21,10 @@ class Config:
     # --- account / risk (rules 10-15) ---
     starting_equity: float = 50_000.0
     risk_pct: float = 0.01                     # rule 15
+    # evaluation mode (prop-firm accounts): fixed-dollar risk and daily caps; None = off
+    risk_usd: Optional[float] = None           # fixed $ risk per trade instead of risk_pct * equity
+    daily_loss_cap_usd: Optional[float] = None    # no new trade once the day is down this much; sizes to fit
+    daily_profit_cap_usd: Optional[float] = None  # no new trade once the day is up this much (consistency rules)
     second_trade_size: float = 0.5             # rule 12
     max_trades_per_day: int = 2                # rule 10
     entry_window: Tuple[str, str] = ("09:30", "11:00")   # rule 14, fills must land inside [start, end)
@@ -80,6 +84,12 @@ class Config:
     random_entries: bool = False               # control: random bar/direction, same stops/targets/risk
     random_seed: int = 0
     random_entry_prob: float = 0.05
+
+    @classmethod
+    def evaluation(cls, risk_usd=200.0, daily_loss_cap_usd=400.0, daily_profit_cap_usd=1000.0, **kw) -> "Config":
+        """Preset for a $50K prop evaluation with a $2,000 trailing drawdown (see ictbt/evaluation.py)."""
+        return cls(risk_usd=risk_usd, daily_loss_cap_usd=daily_loss_cap_usd,
+                   daily_profit_cap_usd=daily_profit_cap_usd, **kw)
 
     def with_(self, **kw) -> "Config":
         return replace(self, **kw)

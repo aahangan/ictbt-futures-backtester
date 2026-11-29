@@ -89,3 +89,18 @@ Pacific time; it needs your password:
 ```bash
 sudo pmset repeat wakeorpoweron MTWRF 06:10:00
 ```
+
+## Prop-firm evaluation mode
+
+`Config.evaluation()` switches the bot to fixed-dollar risk, with a daily loss cap and a daily profit cap so one big
+day can't break a consistency rule. `run_eval.py` replays the strategy through typical $50K evaluation rules
+(+$3,000 target, $2,000 end-of-day trailing drawdown, best day ≤ 50% of profit). It reports pass, bust and timeout
+rates for several risk sizes, against a no-edge benchmark and a random-entry control. Results go to
+**EVALUATION.md**.
+
+```bash
+.venv/bin/python run_eval.py --fee <evaluation price>
+```
+
+The trailing drawdown matters more than it looks. A coin-flip strategy would pass a fixed-floor evaluation 40% of
+the time, but only about 24% of the time against a trailing floor.

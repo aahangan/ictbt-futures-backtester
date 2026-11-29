@@ -134,7 +134,7 @@ class TradingBot:
             return None
 
         # size from the *real* account and the bot's own daily record
-        risk_usd = self.broker.equity() * self.cfg.risk_pct * self._day_risk().size_mult()
+        risk_usd = self._day_risk().risk_budget(self.broker.equity())
         inst = self.cfg.instrument
         dist = (c - sig["stop"]) * sig["dir"]
         per_contract = (dist + slip) * inst.point_value + inst.commission_rt

@@ -80,15 +80,29 @@ class DayRisk:
         self.results: List[float] = []
 
     def can_trade(self) -> bool:
-        r = self.results
-        if len(r) >= self.cfg.max_trades_per_day:
+        r, cfg = self.results, self.cfg
+        if len(r) >= cfg.max_trades_per_day:
             return False
         if len(r) == 1 and r[0] > 0:        # won trade 1 -> done
+            return False
+        if cfg.daily_loss_cap_usd is not None and sum(r) <= -cfg.daily_loss_cap_usd:
+            return False
+        if cfg.daily_profit_cap_usd is not None and sum(r) >= cfg.daily_profit_cap_usd:
             return False
         return True
 
     def size_mult(self) -> float:
         return self.cfg.second_trade_size if (self.results and self.results[0] <= 0) else 1.0
+
+    def risk_budget(self, equity: float) -> float:
+        """Dollars to risk on the next trade: rule 15 (or fixed $ in evaluation mode), halved after a
+        losing trade 1, and never more than what is left of the daily loss cap."""
+        cfg = self.cfg
+        base = cfg.risk_usd if cfg.risk_usd is not None else equity * cfg.risk_pct
+        budget = base * self.size_mult()
+        if cfg.daily_loss_cap_usd is not None:
+            budget = min(budget, cfg.daily_loss_cap_usd + sum(self.results))
+        return max(budget, 0.0)
 
 
 def run(nq: pd.DataFrame, es: pd.DataFrame, cfg: Config = Config(), htf_src: Optional[pd.DataFrame] = None,
@@ -357,7 +371,7 @@ def run(nq: pd.DataFrame, es: pd.DataFrame, cfg: Config = Config(), htf_src: Opt
             if (tgt - ref) * d < cfg.min_rr * dist:
                 skips["rr_below_min"] += 1
                 continue
-            risk_usd = equity * cfg.risk_pct * risk.size_mult()
+            risk_usd = risk.risk_budget(equity)
             per_contract = (dist + cfg.slippage_ticks_market * tick) * inst.point_value + inst.commission_rt
             contracts = int(risk_usd // per_contract)
             if contracts < 1:

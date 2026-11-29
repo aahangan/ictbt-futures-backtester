@@ -4,9 +4,13 @@
     python run_bot.py --mode demo --check      # Tradovate demo: log in, show account/symbols, place nothing
     python run_bot.py --mode demo              # Tradovate demo account (fake money)
     python run_bot.py --replay 2026-10-01      # replay data/ through the bot from a date (dev check)
+    python run_bot.py --mode ninjatrader --check            # NinjaTrader (Windows): show bridge status, no orders
+    python run_bot.py --mode ninjatrader --account Sim101   # NinjaTrader's simulator account
 
 Live (real money) is deliberately not one flag away. It needs all three:
     TRADOVATE_ENV=live in your environment, the --mode live flag, and typing the confirmation phrase.
+Any NinjaTrader account other than a Sim account (e.g. a prop evaluation) likewise needs
+    ICTBT_ALLOW_ACCOUNT=<account name> in your environment and typing the confirmation phrase.
 Stop at any time with Ctrl-C, or create a file named KILL in this folder: the bot flattens and exits.
 """
 import argparse
@@ -60,7 +64,9 @@ def replay(start, cfg, bcfg):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--mode", choices=["paper", "demo", "live"], default="paper")
+    ap.add_argument("--mode", choices=["paper", "demo", "live", "ninjatrader"], default="paper")
+    ap.add_argument("--account", default=None, help="NinjaTrader account name (default: NT_ACCOUNT or Sim101)")
+    ap.add_argument("--instrument", default=None, help="NinjaTrader instrument (default: front-month MNQ)")
     ap.add_argument("--check", action="store_true", help="connect and print account info, then exit")
     ap.add_argument("--replay", metavar="START_DATE")
     ap.add_argument("--poll", type=float, default=None, help="seconds between polls")
@@ -87,6 +93,27 @@ def main():
         broker = pickle.loads(state.read_bytes()) if state.exists() else PaperBroker(cfg)
         feed, poll, check_stale = YahooFeed(), args.poll or 60, False
         print(f"PAPER mode -- simulated fills, equity ${broker.equity():,.2f}. Yahoo bars are ~10 min delayed.")
+    elif args.mode == "ninjatrader":
+        from bot.ninjatrader import NinjaTraderBroker, NinjaTraderFeed, front_month
+        account = args.account or os.environ.get("NT_ACCOUNT", "Sim101")
+        instrument = args.instrument or os.environ.get("NT_INSTRUMENT") or front_month(cfg.instrument.name)
+        if not account.lower().startswith("sim"):
+            if os.environ.get("ICTBT_ALLOW_ACCOUNT") != account:
+                raise SystemExit(f"Refusing account '{account}': set ICTBT_ALLOW_ACCOUNT={account} yourself first.")
+            print(f"Account '{account}' is not a NinjaTrader simulator account. Orders will go to it.")
+            phrase = f"I ACCEPT RISK ON {account}"
+            if input(f'Type "{phrase}" to continue: ').strip() != phrase:
+                raise SystemExit("Not confirmed. Exiting.")
+        broker = NinjaTraderBroker(account, instrument)
+        st = broker.state()
+        print(f"NINJATRADER account {account}, trading {instrument}, cash ${float(st['cash_value']):,.2f}, "
+              f"position {st['position']}, bridge heartbeat {st['updated_utc']}")
+        if args.check:
+            nq, es, htf = NinjaTraderFeed().bars(now_et())
+            print(f"bars: NQ 5m {len(nq)} (last {nq.index[-1] if len(nq) else '-'}), "
+                  f"ES 5m {len(es)}, NQ 1h {len(htf)}")
+            return
+        feed, poll, check_stale, state = NinjaTraderFeed(), args.poll or 2, True, None
     else:
         if args.mode == "live":
             if os.environ.get("TRADOVATE_ENV") != "live":

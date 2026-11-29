@@ -104,3 +104,9 @@ rates for several risk sizes, against a no-edge benchmark and a random-entry con
 
 The trailing drawdown matters more than it looks. A coin-flip strategy would pass a fixed-floor evaluation 40% of
 the time, but only about 24% of the time against a trailing floor.
+
+## NinjaTrader (prop-firm accounts)
+
+Prop accounts such as Lucid don't get Tradovate API keys, so the bot trades them through NinjaTrader 8. A small
+NinjaTrader indicator (`ninjatrader/IctbtBridge.cs`) exports bars and account state. The bot sends orders through
+NinjaTrader's Automated Trading Interface. Setup, from a Windows install to a simulator run: **docs/NINJATRADER.md**.

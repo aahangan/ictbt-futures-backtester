@@ -58,6 +58,7 @@ def main():
     ap.add_argument("--check", action="store_true", help="connect and print account info, then exit")
     ap.add_argument("--replay", metavar="START_DATE")
     ap.add_argument("--poll", type=float, default=None, help="seconds between polls")
+    ap.add_argument("--until", metavar="HH:MM", help="exit cleanly at this ET time (for scheduled runs)")
     args = ap.parse_args()
     load_dotenv()
     cfg, bcfg = Config(), BotConfig(log_dir=str(ROOT / "bot_logs"), kill_file=str(ROOT / "KILL"))
@@ -92,6 +93,10 @@ def main():
     try:
         while True:
             now = now_et()
+            if args.until and now.strftime("%H:%M") >= args.until:
+                bot.log("scheduled_stop", ts=now, equity=broker.equity(), position=broker.position())
+                print(f"{now:%H:%M} scheduled stop. Equity ${broker.equity():,.2f}, position {broker.position()}")
+                break
             try:
                 nq, es, htf = feed.bars(now)
                 if len(nq):

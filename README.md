@@ -74,3 +74,18 @@ automated trading. Check your firm's rules.
 
 **Live trading is never one flag away.** It requires `TRADOVATE_ENV=live`, the `--mode live` flag, and typing a
 confirmation phrase at startup. The backtest has shown no edge so far, so paper-trade it first.
+
+### Run the paper bot every weekday (macOS)
+
+```bash
+scripts/schedule_paper_bot.sh install     # Mon-Fri, 09:15-16:15 ET, keeps the Mac awake while running
+scripts/schedule_paper_bot.sh status
+scripts/schedule_paper_bot.sh uninstall
+```
+
+launchd won't wake a sleeping Mac, so also schedule a wake shortly before the start. This example uses
+Pacific time; it needs your password:
+
+```bash
+sudo pmset repeat wakeorpoweron MTWRF 06:10:00
+```

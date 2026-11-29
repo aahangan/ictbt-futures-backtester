@@ -23,6 +23,12 @@ from ictbt.config import Config
 
 ROOT = Path(__file__).resolve().parent
 CONFIRM = "I ACCEPT REAL-MONEY RISK"
+# profile -> (strategy config, contract cap). MNQ contracts; the cap must allow the profile's risk.
+PROFILES = {
+    "standard": lambda: (Config(), 10),
+    "evaluation": lambda: (Config.evaluation(), 20),
+    "evaluation_fast": lambda: (Config.evaluation_fast(), 100),
+}
 
 
 def load_dotenv(path=ROOT / ".env"):
@@ -59,9 +65,13 @@ def main():
     ap.add_argument("--replay", metavar="START_DATE")
     ap.add_argument("--poll", type=float, default=None, help="seconds between polls")
     ap.add_argument("--until", metavar="HH:MM", help="exit cleanly at this ET time (for scheduled runs)")
+    ap.add_argument("--profile", choices=list(PROFILES), default="standard",
+                    help="risk profile: standard (1%%), evaluation ($200), evaluation_fast ($2,000)")
     args = ap.parse_args()
     load_dotenv()
-    cfg, bcfg = Config(), BotConfig(log_dir=str(ROOT / "bot_logs"), kill_file=str(ROOT / "KILL"))
+    cfg, max_contracts = PROFILES[args.profile]()
+    bcfg = BotConfig(log_dir=str(ROOT / "bot_logs"), kill_file=str(ROOT / "KILL"), max_contracts=max_contracts)
+    print(f"Risk profile: {args.profile}")
 
     if args.replay:
         return replay(args.replay, cfg, bcfg)

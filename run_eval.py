@@ -33,8 +33,10 @@ def main():
     nq, es, htf = load_pair(args.data)
 
     rows = []
-    for risk in (100, 150, 200, 250, 300, 500):
-        cfg = Config.evaluation(risk_usd=risk, daily_loss_cap_usd=2 * risk, daily_profit_cap_usd=1000)
+    for risk in (100, 150, 200, 250, 300, 500, 1000, 2000):
+        # large sizes mirror the evaluation_fast profile: no daily caps
+        cfg = Config.evaluation(risk_usd=risk, daily_loss_cap_usd=2 * risk if risk <= 500 else None,
+                                daily_profit_cap_usd=1000 if risk <= 500 else None)
         res = run(nq, es, cfg, htf)
         days = days_from_result(res)
         s = summarize(res)

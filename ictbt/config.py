@@ -91,5 +91,11 @@ class Config:
         return cls(risk_usd=risk_usd, daily_loss_cap_usd=daily_loss_cap_usd,
                    daily_profit_cap_usd=daily_profit_cap_usd, **kw)
 
+    @classmethod
+    def evaluation_fast(cls, **kw) -> "Config":
+        """User-chosen profile: $2,000 risk per trade, sized for a ~10-day median pass on a $50K evaluation
+        (run_eval.py). No daily profit cap. With a $2,000 trailing drawdown, one full stop-out reaches the floor."""
+        return cls(risk_usd=2000.0, daily_loss_cap_usd=None, daily_profit_cap_usd=None, **kw)
+
     def with_(self, **kw) -> "Config":
         return replace(self, **kw)

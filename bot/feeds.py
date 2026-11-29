@@ -1,0 +1,50 @@
+"""Bar feeds. A feed returns only *completed* bars, as tz-naive ET bar-open timestamps (ictbt's convention).
+
+    bars(now) -> (nq_5m, es_5m, nq_1h)
+
+YahooFeed is free but delayed (~10 min for CME futures). That is fine for paper forward-testing:
+the bot is driven by bar timestamps, not the wall clock, so everything stays causal. It is NOT fine
+for live trading -- live uses TradovateFeed.
+"""
+import time
+import warnings
+
+import pandas as pd
+
+NY = "America/New_York"
+
+
+def _clean(df: pd.DataFrame) -> pd.DataFrame:
+    if isinstance(df.columns, pd.MultiIndex):
+        df.columns = [c[0] for c in df.columns]
+    df.columns = [c.lower() for c in df.columns]
+    df = df[["open", "high", "low", "close", "volume"]].dropna()
+    df.index = df.index.tz_convert(NY).tz_localize(None)
+    return df[~df.index.duplicated(keep="last")].sort_index()
+
+
+def completed(df: pd.DataFrame, now: pd.Timestamp, bar: pd.Timedelta) -> pd.DataFrame:
+    """Drop the bar that is still forming."""
+    return df[df.index + bar <= now]
+
+
+class YahooFeed:
+    def __init__(self, nq="NQ=F", es="ES=F", htf_refresh_s=1800):
+        import yfinance  # noqa: F401  (fail early if missing)
+        self.nq, self.es = nq, es
+        self.htf_refresh_s = htf_refresh_s
+        self._htf, self._htf_at = None, 0.0
+
+    def _dl(self, sym, period, interval):
+        import yfinance as yf
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            return _clean(yf.download(sym, period=period, interval=interval, progress=False, auto_adjust=False))
+
+    def bars(self, now: pd.Timestamp):
+        nq = completed(self._dl(self.nq, "60d", "5m"), now, pd.Timedelta("5min"))
+        es = completed(self._dl(self.es, "60d", "5m"), now, pd.Timedelta("5min"))
+        if self._htf is None or time.time() - self._htf_at > self.htf_refresh_s:
+            self._htf, self._htf_at = self._dl(self.nq, "180d", "1h"), time.time()
+        idx = nq.index.intersection(es.index)
+        return nq.loc[idx], es.loc[idx], completed(self._htf, now, pd.Timedelta("1h"))

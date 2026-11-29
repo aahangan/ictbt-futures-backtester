@@ -8,7 +8,7 @@ The playbook covers HTF FVG bias, OTE, liquidity sweeps, inversion FVGs, and NQ/
 
 ## Results so far
 
-Demo run: 49 trading days of 5m NQ/ES bars (Aug–Oct 2026). Sized in MNQ on a $50K account at 1% risk, net of slippage and commissions.
+Demo run: 50 trading days of 5m NQ/ES bars (Aug–Oct 2026). Sized in MNQ on a $50K account at 1% risk, net of slippage and commissions.
 
 | Trades | Win % | Expectancy | 95% CI | Sharpe | Max DD |
 |---|---|---|---|---|---|
@@ -51,3 +51,26 @@ Each file needs OHLCV columns plus a timestamp column. The timestamp may be tz-a
 | `ictbt/engine.py` | bar loop: levels, confluence, triggers, risk state machine, fills and costs |
 | `ictbt/metrics.py` | expectancy (R and $), bootstrap CI, Sharpe, max drawdown, profit factor |
 | `run.py` | baseline, time split, ablations, cost sweep, random-entry control, report |
+
+## Trading bot (paper first)
+
+`run_bot.py` trades the same rules live. The bot has no strategy code of its own. On every completed 5m bar it
+runs the backtest engine on the trailing 30 days and acts on the order the engine would send. Replaying history
+through the bot reproduces the backtest's trades exactly (`tests/test_bot.py`).
+
+```bash
+.venv/bin/python run_bot.py                         # paper: free Yahoo bars (~10 min delayed), simulated fills
+.venv/bin/python run_bot.py --mode demo --check     # Tradovate demo: log in and show the account, place nothing
+.venv/bin/python run_bot.py --mode demo             # Tradovate demo account
+```
+
+Safety rails: max 2 trades/day with half size after a loss, a 2% daily loss limit, a 10-contract cap, a flat-by-15:55
+rule, and a stale-data check. Create a file named `KILL` in the project folder to flatten and stop. Every
+decision is logged to `bot_logs/journal.jsonl`.
+
+**Tradovate status:** `bot/tradovate.py` follows Tradovate's API docs but has not yet run against a real account.
+Check it on a demo account first. API access needs Tradovate's API add-on, and many prop firms restrict
+automated trading. Check your firm's rules.
+
+**Live trading is never one flag away.** It requires `TRADOVATE_ENV=live`, the `--mode live` flag, and typing a
+confirmation phrase at startup. The backtest has shown no edge so far, so paper-trade it first.

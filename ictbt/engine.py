@@ -69,6 +69,7 @@ class Result:
     skips: Counter
     cfg: Config
     signals: int = 0
+    pending: Optional[dict] = None   # order the engine would send at the next bar's open (live use)
 
 
 class DayRisk:
@@ -91,7 +92,9 @@ class DayRisk:
 
 
 def run(nq: pd.DataFrame, es: pd.DataFrame, cfg: Config = Config(), htf_src: Optional[pd.DataFrame] = None,
-        news: Optional[pd.DatetimeIndex] = None) -> Result:
+        news: Optional[pd.DatetimeIndex] = None, live: bool = False) -> Result:
+    """`live=True` also evaluates the final bar, assuming the next bar follows directly; the resulting
+    order (if any) is returned in `Result.pending`. Backtests leave it False."""
     inst = cfg.instrument
     tick = inst.tick
     n = len(nq)
@@ -300,10 +303,16 @@ def run(nq: pd.DataFrame, es: pd.DataFrame, cfg: Config = Config(), htf_src: Opt
                     touches[1 if g["bull"] else -1][t].add("htf_fvg")
 
         # ---- 4. look for a new signal (only if flat, nothing pending, and allowed) ----
-        if pos is not None or pending is not None or t + 1 >= n:
+        if pos is not None or pending is not None:
             continue
-        m_next = tod[t + 1]
-        if not (w0 <= m_next < w1) or day_ord[t + 1] != day_ord[t] or not risk.can_trade():
+        if t + 1 < n:
+            m_next, same_day = tod[t + 1], day_ord[t + 1] == day_ord[t]
+        elif live:
+            nxt = idx[t] + bar
+            m_next, same_day = nxt.hour * 60 + nxt.minute, F.trading_day(pd.DatetimeIndex([nxt]))[0] == tday[t]
+        else:
+            continue
+        if not (w0 <= m_next < w1) or not same_day or not risk.can_trade():
             continue
 
         dirs = []
@@ -359,12 +368,13 @@ def run(nq: pd.DataFrame, es: pd.DataFrame, cfg: Config = Config(), htf_src: Opt
                            signal_time=idx[t])
             break
 
+    final_pending = pending if (pending is not None and pending["signal_time"] == idx[-1]) else None
     if pos is not None:
         close_pos(n - 1, c[-1], "eod_data")
     eq_by_day[pd.Timestamp(tday[-1])] = equity
 
     tdf = pd.DataFrame([t.__dict__ for t in trades])
-    return Result(tdf, pd.Series(eq_by_day).sort_index(), skips, cfg, signals)
+    return Result(tdf, pd.Series(eq_by_day).sort_index(), skips, cfg, signals, final_pending)
 
 
 def _allowed_dirs(b, close, eq, use_bias):

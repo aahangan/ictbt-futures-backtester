@@ -5,3 +5,6 @@ data/
 data_db/
 *.pyc
 .DS_Store
+.env
+bot_logs/
+KILL

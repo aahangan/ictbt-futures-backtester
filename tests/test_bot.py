@@ -7,7 +7,7 @@ import pytest
 
 from bot.brokers import PaperBroker
 from bot.runner import BotConfig, TradingBot
-from ictbt import Config, run
+from ictbt import LONDON_WINDOW, Config, run
 from ictbt.data import load_pair
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -28,15 +28,16 @@ def _bot(tmp_path, cfg=Config(), **kw):
                                                       kill_file=str(tmp_path / "KILL"), **kw))
 
 
-def test_bot_replay_matches_backtest(pair, tmp_path):
+@pytest.mark.parametrize("cfg", [Config(), Config().with_(extra_windows=(LONDON_WINDOW,))], ids=["ny", "ny+london"])
+def test_bot_replay_matches_backtest(pair, tmp_path, cfg):
     """The bot must take exactly the backtest's trades: same entries, stops, targets, exits."""
     nq, es, htf = pair
     start = nq.index[-1].normalize() - pd.Timedelta(days=14)
-    broker, bot = _bot(tmp_path)
+    broker, bot = _bot(tmp_path, cfg)
     bot.last_bar = nq.index[nq.index < start][-1]
     for ts in nq.index[nq.index >= start]:
         bot._step(ts, nq, es, htf, None)
-    bt = run(nq, es, Config(), htf).trades
+    bt = run(nq, es, cfg, htf).trades
     bt = bt[bt.entry_time >= start + pd.Timedelta(days=1)][COLS].reset_index(drop=True)
     bot_tr = pd.DataFrame(broker.closed_trades())
     bot_tr = bot_tr[bot_tr.entry_time >= start + pd.Timedelta(days=1)][COLS].reset_index(drop=True)

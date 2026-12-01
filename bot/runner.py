@@ -118,8 +118,7 @@ class TradingBot:
         if self.halted or self.broker.position() or self.broker.has_pending():
             return None
         nxt = ts + BAR
-        w0, w1 = (_mins(x) for x in self.cfg.entry_window)
-        if not (w0 <= nxt.hour * 60 + nxt.minute < w1) or not self._day_risk().can_trade():
+        if not self.cfg.in_window(nxt.hour * 60 + nxt.minute) or not self._day_risk().can_trade():
             return None
         if self.check_stale and now is not None and now - (ts + BAR) > self.bcfg.stale_after_bars * BAR:
             self.log("stale_data", ts=ts, now=now)

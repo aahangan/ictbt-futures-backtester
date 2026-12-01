@@ -6,6 +6,14 @@ from dataclasses import dataclass, field, replace
 from typing import Optional, Tuple
 
 
+LONDON_WINDOW = ("02:00", "05:00")      # ET; the London killzone
+
+
+def _m(hhmm: str) -> int:
+    h, m = hhmm.split(":")
+    return int(h) * 60 + int(m)
+
+
 @dataclass(frozen=True)
 class Instrument:
     name: str = "MNQ"
@@ -28,6 +36,9 @@ class Config:
     second_trade_size: float = 0.5             # rule 12
     max_trades_per_day: int = 2                # rule 10
     entry_window: Tuple[str, str] = ("09:30", "11:00")   # rule 14, fills must land inside [start, end)
+    # more entry windows, e.g. LONDON_WINDOW. They share the day's limits (2 trades, stop after a win):
+    # the trading day runs 18:00-18:00 ET, so a London trade and an NY trade fall on the same day.
+    extra_windows: Tuple[Tuple[str, str], ...] = ()
     flat_time: str = "15:55"                   # anything still open is closed at market
 
     # --- fills / costs ---
@@ -96,6 +107,13 @@ class Config:
         """User-chosen profile: $2,000 risk per trade, sized for a ~10-day median pass on a $50K evaluation
         (run_eval.py). No daily profit cap. With a $2,000 trailing drawdown, one full stop-out reaches the floor."""
         return cls(risk_usd=2000.0, daily_loss_cap_usd=None, daily_profit_cap_usd=None, **kw)
+
+    @property
+    def windows(self) -> Tuple[Tuple[str, str], ...]:
+        return (self.entry_window,) + tuple(self.extra_windows)
+
+    def in_window(self, minute_of_day: int) -> bool:
+        return any(_m(a) <= minute_of_day < _m(b) for a, b in self.windows)
 
     def with_(self, **kw) -> "Config":
         return replace(self, **kw)

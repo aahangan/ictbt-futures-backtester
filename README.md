@@ -90,6 +90,21 @@ Pacific time; it needs your password:
 sudo pmset repeat wakeorpoweron MTWRF 06:10:00
 ```
 
+### London session (tested, off by default)
+
+The bot and backtester can also trade the London window, 02:00–05:00 ET:
+`run_bot.py --sessions london` or `--sessions both`. It shares the day's 2-trade limit with NY.
+On the same 50 days of Yahoo data it did worse than NY alone, so NY stays the default:
+
+| Entry windows | Trades | Win % | Expectancy | Sharpe | Max DD (1%) | Eval pass rate ($2k risk) |
+|---|---|---|---|---|---|---|
+| NY 09:30–11:00 | 23 | 30% | −0.13R | −0.44 | −6.2% | 7% |
+| London 02:00–05:00 | 41 | 20% | −0.40R | −4.70 | −13.5% | 1.5% |
+| Both | 58 | 22% | −0.32R | −3.59 | −13.5% | 2% |
+
+London's 95% confidence interval for expectancy is −0.80R to +0.01R. Fifty days is a small sample, so
+retest this on the 5-year Databento data before ruling it in or out.
+
 ## Prop-firm evaluation mode
 
 `Config.evaluation()` switches the bot to fixed-dollar risk, with a daily loss cap and a daily profit cap so one big

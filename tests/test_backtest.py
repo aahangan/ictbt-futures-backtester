@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from ictbt import Config, run
+from ictbt import LONDON_WINDOW, Config, run
 from ictbt import features as F
 from ictbt.data import load_pair
 from ictbt.engine import DayRisk
@@ -127,3 +127,36 @@ def test_resample_end_waits_for_straddling_bar():
     out = F.resample(df, "1h")
     # the 10:00 bin holds the 10:30 bar, which covers until 11:30 under a 1h source bar
     assert out.loc["2026-01-05 10:00", "end"] == pd.Timestamp("2026-01-05 11:30")
+
+
+# ---------- London window ----------
+
+BOTH = Config().with_(extra_windows=(LONDON_WINDOW,))
+
+
+@pytest.fixture(scope="module")
+def both(pair):
+    return run(*pair[:2], BOTH, pair[2])
+
+
+def test_london_window_entries_and_shared_daily_limits(both, full):
+    tr = both.trades
+    t = tr.entry_time.dt.hour * 60 + tr.entry_time.dt.minute
+    london, ny = (t >= 120) & (t < 300), (t >= 570) & (t < 660)
+    assert (london | ny).all()
+    assert london.any(), "expected at least one London trade in the sample"
+    for _, day in tr.groupby("day"):                          # one 18:00-18:00 day covers both windows
+        assert len(day) <= 2
+        if len(day) == 2:
+            assert day.iloc[0].pnl <= 0
+    assert BOTH.in_window(120) and BOTH.in_window(299) and not BOTH.in_window(300)
+    assert not Config().in_window(120)
+
+
+def test_london_window_does_not_peek(pair, both):
+    nq, es, htf = pair
+    cut = nq.index[int(len(nq) * 0.6)]
+    part = run(nq[nq.index < cut], es[es.index < cut], BOTH, htf[htf.index < cut])
+    a = both.trades[both.trades.exit_time < cut][COLS].reset_index(drop=True)
+    b = part.trades[part.trades.exit_reason != "eod_data"][COLS].reset_index(drop=True)
+    pd.testing.assert_frame_equal(a, b)

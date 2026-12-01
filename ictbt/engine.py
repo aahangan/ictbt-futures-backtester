@@ -151,7 +151,12 @@ def run(nq: pd.DataFrame, es: pd.DataFrame, cfg: Config = Config(), htf_src: Opt
     news_ts = np.array(sorted(news.values)) if news is not None and len(news) else np.array([], "datetime64[ns]")
 
     rnd = np.random.default_rng(cfg.random_seed)
-    w0, w1, flat = _mins(cfg.entry_window[0]), _mins(cfg.entry_window[1]), _mins(cfg.flat_time)
+    flat = _mins(cfg.flat_time)
+    # key opens: each window's open and 30 minutes later (NY: 09:30 and 10:00; London: 02:00 and 02:30)
+    open_marks = {}
+    for a, _ in cfg.windows:
+        open_marks[_mins(a)] = a.replace(":", "")
+        open_marks[_mins(a) + 30] = f"{(_mins(a) + 30) // 60:02d}{(_mins(a) + 30) % 60:02d}"
     daily_open_m = _mins(cfg.daily_open_time)
 
     # ---- state ----
@@ -216,16 +221,14 @@ def run(nq: pd.DataFrame, es: pd.DataFrame, cfg: Config = Config(), htf_src: Opt
             acc["rth_done"] = (0, 0)
         if "daily" not in key_opens and (m == daily_open_m or (new_day and daily_open_m == ETH_END)):
             key_opens["daily"] = (o[t], t)
-        if m == _mins("09:30"):
-            key_opens["0930"] = (o[t], t)
-        if m == _mins("10:00"):
-            key_opens["1000"] = (o[t], t)
+        if m in open_marks:
+            key_opens[open_marks[m]] = (o[t], t)
 
         # ---- 1. fill a pending order at this bar's open ----
         if pending is not None and pos is None:
             pd_ = pending
             pending = None
-            if w0 <= m < w1 and risk.can_trade():
+            if cfg.in_window(m) and risk.can_trade():
                 d = pd_["dir"]
                 fill = o[t] + d * cfg.slippage_ticks_market * tick
                 if (fill - pd_["stop"]) * d <= 0 or (pd_["target"] - fill) * d <= 0:
@@ -326,7 +329,7 @@ def run(nq: pd.DataFrame, es: pd.DataFrame, cfg: Config = Config(), htf_src: Opt
             m_next, same_day = nxt.hour * 60 + nxt.minute, F.trading_day(pd.DatetimeIndex([nxt]))[0] == tday[t]
         else:
             continue
-        if not (w0 <= m_next < w1) or not same_day or not risk.can_trade():
+        if not cfg.in_window(m_next) or not same_day or not risk.can_trade():
             continue
 
         dirs = []

@@ -23,7 +23,7 @@ import pandas as pd
 
 from bot.brokers import PaperBroker
 from bot.runner import BotConfig, TradingBot
-from ictbt.config import Config
+from ictbt.config import LONDON_WINDOW, Config
 
 ROOT = Path(__file__).resolve().parent
 CONFIRM = "I ACCEPT REAL-MONEY RISK"
@@ -75,14 +75,21 @@ def main():
                     "lets a weekday schedule start on a later day")
     ap.add_argument("--profile", choices=list(PROFILES), default="standard",
                     help="risk profile: standard (1%%), evaluation ($200), evaluation_fast ($2,000)")
+    ap.add_argument("--sessions", choices=["ny", "london", "both"], default="ny",
+                    help="entry windows: ny (09:30-11:00 ET, default), london (02:00-05:00 ET) or both")
     args = ap.parse_args()
     load_dotenv()
     if args.not_before and now_et().date() < pd.Timestamp(args.not_before).date():
         print(f"{now_et():%Y-%m-%d %H:%M} ET: scheduled to start on {args.not_before}; not running today.")
         return
     cfg, max_contracts = PROFILES[args.profile]()
+    if args.sessions == "london":
+        cfg = cfg.with_(entry_window=LONDON_WINDOW)
+    elif args.sessions == "both":
+        cfg = cfg.with_(extra_windows=(LONDON_WINDOW,))
     bcfg = BotConfig(log_dir=str(ROOT / "bot_logs"), kill_file=str(ROOT / "KILL"), max_contracts=max_contracts)
-    print(f"Risk profile: {args.profile}")
+    print(f"Risk profile: {args.profile}, entry windows (ET): "
+          + ", ".join(f"{a}-{b}" for a, b in cfg.windows))
 
     if args.replay:
         return replay(args.replay, cfg, bcfg)

@@ -38,6 +38,7 @@ In range mode: long only if close < EQ (discount), short only if close > EQ (pre
 * **Sweep (rejection wick)**. A bar trades through a confirmed swing low or a live session low and closes back above it. Shorts are the mirror.
   Swing = fractal pivot, `swing_k = 3` bars on each side. It is confirmed 3 bars after the pivot.
 * **Key opens**: daily (18:00 ET), 09:30, and 10:00. A later bar must retest the open within 0.25 ATR.
+  With the optional London window, 02:00 and 02:30 are key opens too (each window's open and 30 minutes later).
 * **HTF FVG**: the bar trades into an unfilled 1H FVG that agrees with the trade direction.
 
 **4. Confluence** = number of *distinct* level types (OTE, sweep, key open, HTF FVG) touched during the last
@@ -67,5 +68,9 @@ If the stop and target are both inside one bar, the stop is assumed. Any open po
 
 10. Max 2 trades/day. 11. Win trade 1 → done. 12. Lose trade 1 → trade 2 at 50% risk.
 13. Lose trade 2 → done. 14. Fills must land in 09:30–11:00 ET. 15. Risk 1% of *current* equity.
+
+**Optional London window (02:00–05:00 ET), off by default** (`extra_windows=(LONDON_WINDOW,)`, or `--sessions` for the bot).
+It shares rules 10–13 with the NY window, because the trading day runs 18:00–18:00 ET. A London win means no NY
+trade that day. A London loss leaves one half-size NY trade.
 Sizing is in MNQ ($2/pt): `contracts = floor(risk$ / ((stop distance + slippage)·$2 + $1.50 commission))`.
 The trade is skipped if this comes to 0 contracts.

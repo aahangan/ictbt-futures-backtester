@@ -31,7 +31,8 @@ def _mins(hhmm):
 class BotConfig:
     lookback_days: int = 30                # trailing 5m window handed to the engine (old unswept swings are targets)
     htf_lookback_days: int = 120
-    max_daily_loss_pct: float = 0.02       # hard stop for the day, on top of the 2-trade rules
+    max_daily_loss_pct: float = 0.02       # hard stop for the day, on top of the 2-trade rules; never set below
+                                           # 1.75x the first trade's risk, so a loss still allows the half-size trade 2
     max_contracts: int = 10                # absolute cap, whatever the sizing says
     stale_after_bars: int = 3              # live only: skip if the newest bar is older than this
     kill_file: str = "KILL"                # create this file to flatten and stop
@@ -65,6 +66,12 @@ class TradingBot:
         r = DayRisk(self.cfg)
         r.results = [t["pnl"] for t in self._today_trades()]
         return r
+
+    def daily_loss_limit(self) -> float:
+        """Safety net beyond the strategy's own worst day (a full loss, then a half-size loss = 1.5x risk,
+        plus slippage). With fixed-dollar risk ($2,000 on $50K) 2% of equity would block every trade 2."""
+        first_risk = DayRisk(self.cfg).risk_budget(self.day_start_equity)
+        return max(self.bcfg.max_daily_loss_pct * self.day_start_equity, 1.75 * first_risk)
 
     def _roll_day(self, ts):
         d = trading_day(pd.DatetimeIndex([ts]))[0]
@@ -110,7 +117,7 @@ class TradingBot:
             self.log("exit", **t)
 
         day_pnl = self.broker.equity() - self.day_start_equity
-        if not self.halted and day_pnl <= -self.bcfg.max_daily_loss_pct * self.day_start_equity:
+        if not self.halted and day_pnl <= -self.daily_loss_limit():
             self.halted = True
             self.log("daily_loss_limit", ts=ts, day_pnl=day_pnl)
 

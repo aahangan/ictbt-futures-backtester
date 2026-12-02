@@ -83,14 +83,19 @@ scripts/schedule_paper_bot.sh status
 scripts/schedule_paper_bot.sh uninstall
 ```
 
-launchd won't wake a sleeping Mac, so also schedule a wake shortly before the start. This example uses
-Pacific time; it needs your password:
+To include London: `scripts/schedule_paper_bot.sh install evaluation_fast - both`. The bot then starts at
+01:45 ET (10:45pm the evening before in Pacific time) and runs through New York, with a 09:15 ET backup start.
+Reinstalling refuses while the bot is running, because it would stop it.
+
+launchd won't wake a sleeping Mac, so also schedule a wake shortly before the start. These examples use
+Pacific time and need your password:
 
 ```bash
-sudo pmset repeat wakeorpoweron MTWRF 06:10:00
+sudo pmset repeat wakeorpoweron MTWRF 06:10:00     # NY only
+sudo pmset repeat wakeorpoweron SMTWR 22:40:00     # London + NY (Sun-Thu evenings)
 ```
 
-### London session (tested, off by default)
+### London session (tested; NY-only is the default)
 
 The bot and backtester can also trade the London window, 02:00–05:00 ET:
 `run_bot.py --sessions london` or `--sessions both`. It shares the day's 2-trade limit with NY.

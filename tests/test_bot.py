@@ -28,12 +28,16 @@ def _bot(tmp_path, cfg=Config(), **kw):
                                                       kill_file=str(tmp_path / "KILL"), **kw))
 
 
-@pytest.mark.parametrize("cfg", [Config(), Config().with_(extra_windows=(LONDON_WINDOW,))], ids=["ny", "ny+london"])
-def test_bot_replay_matches_backtest(pair, tmp_path, cfg):
+@pytest.mark.parametrize("cfg,cap", [
+    (Config(), 10),
+    (Config().with_(extra_windows=(LONDON_WINDOW,)), 10),
+    (Config.evaluation_fast().with_(extra_windows=(LONDON_WINDOW,)), 100),   # what the scheduled bot runs
+], ids=["ny", "ny+london", "eval_fast+london"])
+def test_bot_replay_matches_backtest(pair, tmp_path, cfg, cap):
     """The bot must take exactly the backtest's trades: same entries, stops, targets, exits."""
     nq, es, htf = pair
     start = nq.index[-1].normalize() - pd.Timedelta(days=14)
-    broker, bot = _bot(tmp_path, cfg)
+    broker, bot = _bot(tmp_path, cfg, max_contracts=cap)
     bot.last_bar = nq.index[nq.index < start][-1]
     for ts in nq.index[nq.index >= start]:
         bot._step(ts, nq, es, htf, None)
@@ -64,9 +68,15 @@ def test_daily_loss_limit_halts(pair, tmp_path):
     broker, bot = _bot(tmp_path, max_daily_loss_pct=0.0001)
     bot.last_bar = nq.index[99]
     bot._step(nq.index[100], nq, es, htf, None)
-    broker._equity -= 100                               # simulate a realised loss
+    assert bot.daily_loss_limit() == pytest.approx(1.75 * 500)    # floor: 1.75x the first trade's 1% risk
+    broker._equity -= 900                               # simulate a realised loss
     bot._step(nq.index[101], nq, es, htf, None)
     assert bot.halted
+
+
+def test_daily_loss_limit_leaves_room_for_half_size_trade_2(tmp_path):
+    _, bot = _bot(tmp_path, Config.evaluation_fast())
+    assert bot.daily_loss_limit() == pytest.approx(3500)          # $2,000 loss + $1,000 half-size loss fit
 
 
 def test_live_mode_refuses_without_env():

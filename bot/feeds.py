@@ -28,6 +28,13 @@ def completed(df: pd.DataFrame, now: pd.Timestamp, bar: pd.Timedelta) -> pd.Data
     return df[df.index + bar <= now]
 
 
+def drop_newest(df: pd.DataFrame) -> pd.DataFrame:
+    """Yahoo's futures data runs ~10-15 min behind, so its newest bar is still forming even when the
+    wall clock says it has closed (seen live: a bar's close kept changing 14 min after its end). A bar
+    is final only once Yahoo has published the bar after it."""
+    return df.iloc[:-1]
+
+
 class YahooFeed:
     def __init__(self, nq="NQ=F", es="ES=F", htf_refresh_s=1800):
         import yfinance  # noqa: F401  (fail early if missing)
@@ -42,9 +49,9 @@ class YahooFeed:
             return _clean(yf.download(sym, period=period, interval=interval, progress=False, auto_adjust=False))
 
     def bars(self, now: pd.Timestamp):
-        nq = completed(self._dl(self.nq, "60d", "5m"), now, pd.Timedelta("5min"))
-        es = completed(self._dl(self.es, "60d", "5m"), now, pd.Timedelta("5min"))
+        nq = completed(drop_newest(self._dl(self.nq, "60d", "5m")), now, pd.Timedelta("5min"))
+        es = completed(drop_newest(self._dl(self.es, "60d", "5m")), now, pd.Timedelta("5min"))
         if self._htf is None or time.time() - self._htf_at > self.htf_refresh_s:
-            self._htf, self._htf_at = self._dl(self.nq, "180d", "1h"), time.time()
+            self._htf, self._htf_at = drop_newest(self._dl(self.nq, "180d", "1h")), time.time()
         idx = nq.index.intersection(es.index)
         return nq.loc[idx], es.loc[idx], completed(self._htf, now, pd.Timedelta("1h"))

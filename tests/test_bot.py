@@ -74,3 +74,17 @@ def test_live_mode_refuses_without_env():
     p = subprocess.run([sys.executable, str(ROOT / "run_bot.py"), "--mode", "live"], capture_output=True, text=True,
                        env=env, cwd=ROOT, input="")
     assert p.returncode != 0 and "Refusing live mode" in (p.stdout + p.stderr)
+
+
+def test_yahoo_feed_never_returns_the_forming_bar(monkeypatch):
+    """Yahoo's newest bar is still forming even after its end time (its data is delayed)."""
+    from bot.feeds import YahooFeed
+    idx5 = pd.date_range("2026-12-02 11:20", periods=5, freq="5min", tz="America/New_York")   # last = 11:40
+    idx1 = pd.date_range("2026-12-02 07:00", periods=5, freq="1h", tz="America/New_York")     # last = 11:00
+    df = lambda idx: pd.DataFrame(dict(Open=1.0, High=2.0, Low=0.5, Close=1.5, Volume=10), index=idx)
+    feed = YahooFeed()
+    monkeypatch.setattr(feed, "_dl", lambda sym, period, interval:
+                        __import__("bot.feeds", fromlist=["_clean"])._clean(df(idx1 if interval == "1h" else idx5)))
+    nq, es, htf = feed.bars(pd.Timestamp("2026-12-02 11:54"))        # wall clock says 11:40 has closed
+    assert nq.index[-1] == pd.Timestamp("2026-12-02 11:35") and es.index[-1] == nq.index[-1]
+    assert htf.index[-1] == pd.Timestamp("2026-12-02 10:00")

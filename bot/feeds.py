@@ -14,6 +14,10 @@ import pandas as pd
 NY = "America/New_York"
 
 
+class YahooUnavailable(RuntimeError):
+    pass
+
+
 def _clean(df: pd.DataFrame) -> pd.DataFrame:
     if isinstance(df.columns, pd.MultiIndex):
         df.columns = [c[0] for c in df.columns]
@@ -46,7 +50,11 @@ class YahooFeed:
         import yfinance as yf
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            return _clean(yf.download(sym, period=period, interval=interval, progress=False, auto_adjust=False))
+            df = yf.download(sym, period=period, interval=interval, progress=False, auto_adjust=False)
+        if df is None or df.empty:
+            # Yahoo sometimes returns nothing for a minute or two ("possibly delisted"); the bot retries next poll
+            raise YahooUnavailable(f"Yahoo returned no {interval} data for {sym}; will retry")
+        return _clean(df)
 
     def bars(self, now: pd.Timestamp):
         nq = completed(drop_newest(self._dl(self.nq, "60d", "5m")), now, pd.Timedelta("5min"))

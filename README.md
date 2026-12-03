@@ -110,6 +110,22 @@ On the same 50 days of Yahoo data it did worse than NY alone, so NY stays the de
 London's 95% confidence interval for expectancy is −0.80R to +0.01R. Fifty days is a small sample, so
 retest this on the 5-year Databento data before ruling it in or out.
 
+### Learning from trades
+
+```bash
+.venv/bin/python scripts/review_trades.py    # post-mortem of every bot trade -> bot_logs/review.md
+.venv/bin/python scripts/research.py         # test rule changes on history with a holdout -> RESEARCH.md
+```
+
+The review measures each trade: its best and worst move in R, and whether a stopped trade went on to hit its
+target (stop too tight) or kept running against it (wrong direction). Then it lists patterns.
+
+Research runs 15 one-idea rule changes, ranks them on the first two-thirds of the data and checks the winner
+once on the last third. A change is only a candidate if it beats the current rules on both parts and makes money
+on the holdout. Neither script changes the bot. Rules change only by an explicit edit, because a bot that
+re-tunes itself on a few dozen trades fits noise. The first run showed this: the best rule on the training data
+(3+ confluences, +0.34R per trade) lost −0.64R per trade on the holdout. See [RESEARCH.md](RESEARCH.md).
+
 ## Prop-firm evaluation mode
 
 `Config.evaluation()` switches the bot to fixed-dollar risk, with a daily loss cap and a daily profit cap so one big

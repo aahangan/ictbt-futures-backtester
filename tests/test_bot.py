@@ -98,3 +98,11 @@ def test_yahoo_feed_never_returns_the_forming_bar(monkeypatch):
     nq, es, htf = feed.bars(pd.Timestamp("2026-12-02 11:54"))        # wall clock says 11:40 has closed
     assert nq.index[-1] == pd.Timestamp("2026-12-02 11:35") and es.index[-1] == nq.index[-1]
     assert htf.index[-1] == pd.Timestamp("2026-12-02 10:00")
+
+
+def test_yahoo_outage_is_a_clear_retryable_error(monkeypatch):
+    import yfinance
+    from bot.feeds import YahooFeed, YahooUnavailable
+    monkeypatch.setattr(yfinance, "download", lambda *a, **k: pd.DataFrame())
+    with pytest.raises(YahooUnavailable, match="no 5m data for NQ=F"):
+        YahooFeed().bars(pd.Timestamp("2026-12-03 12:09"))

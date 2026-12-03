@@ -29,7 +29,8 @@ def _mins(hhmm):
 
 @dataclass(frozen=True)
 class BotConfig:
-    lookback_days: int = 30                # trailing 5m window handed to the engine (old unswept swings are targets)
+    lookback_days: int = 60                # trailing 5m window handed to the engine: all Yahoo provides. Old unswept
+                                           # swings stay targets, so a shorter window can miss trades the backtest takes
     htf_lookback_days: int = 120
     max_daily_loss_pct: float = 0.02       # hard stop for the day, on top of the 2-trade rules; never set below
                                            # 1.75x the first trade's risk, so a loss still allows the half-size trade 2

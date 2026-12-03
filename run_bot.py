@@ -157,8 +157,12 @@ def main():
             except SystemExit:
                 raise
             except Exception as e:                      # keep running through transient feed/API errors
-                bot.log("error", ts=now, error=repr(e))
-                print(f"{now:%H:%M:%S} error: {e!r}")
+                if type(e).__name__ == "YahooUnavailable":
+                    bot.log("feed_unavailable", ts=now, detail=str(e))
+                    print(f"{now:%H:%M:%S} {e}")
+                else:
+                    bot.log("error", ts=now, error=repr(e))
+                    print(f"{now:%H:%M:%S} error: {e!r}")
             time.sleep(poll)
     except KeyboardInterrupt:
         print("Stopped by user. Open positions (if any) were NOT closed -- check your account.")

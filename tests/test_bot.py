@@ -106,3 +106,28 @@ def test_yahoo_outage_is_a_clear_retryable_error(monkeypatch):
     monkeypatch.setattr(yfinance, "download", lambda *a, **k: pd.DataFrame())
     with pytest.raises(YahooUnavailable, match="no 5m data for NQ=F"):
         YahooFeed().bars(pd.Timestamp("2026-12-03 12:09"))
+
+
+def test_yahoo_feed_downloads_history_once_then_only_recent_bars(monkeypatch):
+    from bot.feeds import YahooFeed, _clean
+    calls = []
+
+    def fake(sym, period, interval):
+        calls.append((sym, period, interval))
+        n = len(calls)
+        if period in ("60d", "180d"):
+            idx = pd.date_range("2026-12-03 09:00", periods=10, freq="5min" if interval == "5m" else "1h", tz="America/New_York")
+            return _clean(pd.DataFrame(dict(Open=1.0, High=2.0, Low=0.5, Close=1.0, Volume=1), index=idx))
+        # recent download: revises the last cached bar and adds two new ones
+        idx = pd.date_range("2026-12-03 09:45", periods=3, freq="5min", tz="America/New_York")
+        return _clean(pd.DataFrame(dict(Open=9.0, High=9.0, Low=9.0, Close=float(n), Volume=1), index=idx))
+
+    feed = YahooFeed()
+    monkeypatch.setattr(feed, "_dl", fake)
+    now = pd.Timestamp("2026-12-03 12:00")
+    nq1, _, _ = feed.bars(now)
+    nq2, es2, _ = feed.bars(now)
+    assert [c[1] for c in calls] == ["60d", "60d", "180d", "2d", "2d"]     # full once, then only 2 days
+    assert len(nq2) == 11 and nq2.index[-1] == pd.Timestamp("2026-12-03 09:50")   # 9:55 is still forming
+    assert nq2.loc["2026-12-03 09:45", "close"] == 4.0                     # revised bar replaced the cached one
+    assert nq2.loc["2026-12-03 09:40", "close"] == 1.0 and len(es2) == 11

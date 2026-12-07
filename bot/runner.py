@@ -152,4 +152,9 @@ class TradingBot:
         meta = dict(signal_time=ts, trigger=sig["trigger"], confluence=sig["confluence"], mode=sig["mode"],
                     target_name=sig["target_name"], risk_usd=qty * per_contract)
         self.broker.place_bracket(sig["dir"], qty, sig["stop"], sig["target"], meta)
-        return self.log("order", ts=ts, direction=sig["dir"], qty=qty, stop=sig["stop"], target=sig["target"], **meta)
+        # the exact bars the decision used, so a later mismatch with the backtest (e.g. Yahoo revising
+        # a bar after the fact) can be diagnosed from the journal alone
+        recent = {name: df.loc[ts - 2 * BAR:ts, ["open", "high", "low", "close"]].round(2).values.tolist()
+                  for name, df in (("nq_bars", nq), ("es_bars", es))}
+        return self.log("order", ts=ts, direction=sig["dir"], qty=qty, stop=sig["stop"], target=sig["target"],
+                        **meta, **recent)

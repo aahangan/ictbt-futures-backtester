@@ -81,6 +81,7 @@ class Config:
 
     # --- stops / targets (steps 8-9) ---
     stop_buffer_ticks: int = 2
+    stop_buffer_atr: float = 0.0               # extra buffer beyond the extreme, in ATR (0 = off; research option)
     max_stop_atr: float = 4.0                  # skip if stop wider than 4 ATR
     min_rr: float = 1.0                        # skip if nearest draw < 1R away (we do NOT reach for a farther one)
     eq_tol_atr: float = 0.10                   # equal highs/lows tolerance

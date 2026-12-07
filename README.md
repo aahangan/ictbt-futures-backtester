@@ -126,6 +126,16 @@ on the holdout. Neither script changes the bot. Rules change only by an explicit
 re-tunes itself on a few dozen trades fits noise. The first run showed this: the best rule on the training data
 (3+ confluences, +0.34R per trade) lost −0.64R per trade on the holdout. See [RESEARCH.md](RESEARCH.md).
 
+`research.py --set stops` tests 14 stop placements: tick buffers, ATR buffers and longer lookbacks. On Aug 19 – Dec 4
+every wider stop improved the training period but none held up on the holdout: the best on train (1.5 ATR,
++0.04R) made −0.12R on the holdout. On the paper trades of Dec 3–7, even stops 1.5 ATR wider were still hit.
+Price swept well past the stops before reaching the targets. See [RESEARCH_STOPS.md](RESEARCH_STOPS.md).
+
+**Paper vs backtest with Yahoo data.** Yahoo serves slightly different values for the same bar from one request
+to the next, even 2–3 bars after it closed. Over 8 minutes, opens and closes flipped by 0.25–2 points. A marginal
+signal can therefore appear live and not in a later backtest, or the other way round, as on Dec 7. The bot logs
+the bars behind every order so this can be checked. NinjaTrader's exchange data doesn't have this problem.
+
 ## Prop-firm evaluation mode
 
 `Config.evaluation()` switches the bot to fixed-dollar risk, with a daily loss cap and a daily profit cap so one big

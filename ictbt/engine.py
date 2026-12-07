@@ -356,8 +356,10 @@ def run(nq: pd.DataFrame, es: pd.DataFrame, cfg: Config = Config(), htf_src: Opt
         for d, trig, conf, mode in dirs:
             signals += 1
             lo_ = max(0, t - cfg.setup_window + 1)
-            stop = (l[lo_:t + 1].min() - cfg.stop_buffer_ticks * tick) if d > 0 else \
-                   (h[lo_:t + 1].max() + cfg.stop_buffer_ticks * tick)
+            buf = cfg.stop_buffer_ticks * tick + cfg.stop_buffer_atr * A[t]
+            stop = (l[lo_:t + 1].min() - buf) if d > 0 else (h[lo_:t + 1].max() + buf)
+            if cfg.stop_buffer_atr:                 # keep the stop on a tick, rounded away from the entry
+                stop = (np.floor(stop / tick) if d > 0 else np.ceil(stop / tick)) * tick
             ref = c[t]
             dist = (ref - stop) * d
             if dist <= 0:

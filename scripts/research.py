@@ -28,6 +28,24 @@ from ictbt.evaluation import EvalRules, bootstrap, days_from_result  # noqa: E40
 
 BASE = Config.evaluation_fast().with_(extra_windows=(LONDON_WINDOW,))   # what the bot runs today
 
+STOP_VARIANTS = {
+    "current rules (NY + London)": {},
+    "buffer 8 ticks": dict(stop_buffer_ticks=8),
+    "buffer 16 ticks": dict(stop_buffer_ticks=16),
+    "buffer 24 ticks": dict(stop_buffer_ticks=24),
+    "buffer 32 ticks": dict(stop_buffer_ticks=32),
+    "buffer 48 ticks": dict(stop_buffer_ticks=48),
+    "buffer 0.25 ATR": dict(stop_buffer_atr=0.25),
+    "buffer 0.5 ATR": dict(stop_buffer_atr=0.5),
+    "buffer 1 ATR": dict(stop_buffer_atr=1.0),
+    "buffer 1.5 ATR": dict(stop_buffer_atr=1.5),
+    "beyond 9-bar extreme": dict(setup_window=9),
+    "beyond 12-bar extreme": dict(setup_window=12),
+    "beyond 18-bar extreme": dict(setup_window=18),
+    "buffer 0.5 ATR, max stop 6 ATR": dict(stop_buffer_atr=0.5, max_stop_atr=6.0),
+    "buffer 1 ATR, max stop 6 ATR": dict(stop_buffer_atr=1.0, max_stop_atr=6.0),
+}
+
 # Each variant changes one idea. Several come straight from the trade review (stops too tight, targets).
 VARIANTS = {
     "current rules (NY + London)": {},
@@ -51,10 +69,10 @@ VARIANTS = {
 
 def stats(tr: pd.DataFrame) -> dict:
     if tr.empty:
-        return dict(trades=0, win=0.0, exp_r=0.0, net=0.0, pf=0.0)
+        return dict(trades=0, win=0.0, exp_r=0.0, net=0.0, pf=0.0, stop_pts=0.0)
     gains, losses = tr.pnl[tr.pnl > 0].sum(), -tr.pnl[tr.pnl < 0].sum()
     return dict(trades=len(tr), win=(tr.pnl > 0).mean(), exp_r=tr.r.mean(), net=tr.pnl.sum(),
-                pf=gains / losses if losses else float("inf"))
+                pf=gains / losses if losses else float("inf"), stop_pts=(tr.entry - tr.stop).abs().mean())
 
 
 def main():
@@ -62,6 +80,8 @@ def main():
     ap.add_argument("--data", default=str(ROOT / "data"))
     ap.add_argument("--out", default=str(ROOT / "RESEARCH.md"))
     ap.add_argument("--min-holdout-trades", type=int, default=15)
+    ap.add_argument("--set", choices=["rules", "stops"], default="rules",
+                    help="rules: one-idea rule changes; stops: stop placement only")
     args = ap.parse_args()
 
     nq, es, htf = load_pair(args.data)
@@ -71,8 +91,9 @@ def main():
     days = pd.Index(sorted(set(nq.index.normalize())))
     split = days[int(len(days) * 2 / 3)]
 
+    variants = STOP_VARIANTS if args.set == "stops" else VARIANTS
     rows, results = [], {}
-    for name, kw in VARIANTS.items():
+    for name, kw in variants.items():
         res = run(nq, es, BASE.with_(**kw), htf)               # one causal pass; split trades by date afterwards
         tr = res.trades
         a, b = stats(tr[tr.entry_time < split]), stats(tr[tr.entry_time >= split])
@@ -82,7 +103,7 @@ def main():
         print(f"{name:32s} train {a['trades']:3d} trades {a['exp_r']:+.2f}R | holdout {b['trades']:3d} {b['exp_r']:+.2f}R")
 
     base_a, base_b = results["current rules (NY + London)"][1:]
-    ranked = sorted((n for n in VARIANTS if n != "current rules (NY + London)" and results[n][1]["trades"] >= 20),
+    ranked = sorted((n for n in variants if n != "current rules (NY + London)" and results[n][1]["trades"] >= 20),
                     key=lambda n: results[n][1]["exp_r"], reverse=True)
     best = ranked[0] if ranked else None
     verdict = "No variant had enough trades to judge."
@@ -109,6 +130,7 @@ def main():
     fmt.update({c: "{:+.2f}" for c in df.columns if c.endswith("exp_r")})
     fmt.update({c: "{:+,.0f}" for c in df.columns if c.endswith("net")})
     fmt.update({c: "{:.2f}" for c in df.columns if c.endswith("pf")})
+    fmt.update({c: "{:.0f}" for c in df.columns if c.endswith("stop_pts")})
     for c, f in fmt.items():
         df[c] = df[c].map(f.format)
     text = f"""# Strategy research
@@ -116,7 +138,7 @@ def main():
 Data: {args.data}, {days[0]:%Y-%m-%d} to {days[-1]:%Y-%m-%d} ({len(days)} days).
 TRAIN: before {split:%Y-%m-%d}. HOLDOUT: {split:%Y-%m-%d} onward, not used to choose anything.
 Base: the bot's current settings ($2,000 fixed risk, NY + London). Same fills and costs as the backtest.
-{len(VARIANTS) - 1} variants tried: with this many, the best train result is partly luck.
+{len(variants) - 1} variants tried ({args.set}): with this many, the best train result is partly luck.
 
 ## Verdict
 
@@ -130,6 +152,7 @@ current rules {pass_rate('current rules (NY + London)')}{f"; {best}: {pass_rate(
 {df.to_markdown(index=False)}
 
 `exp_r` = average result per trade in R (1R = the amount risked). `pf` = profit factor.
+`stop_pts` = average stop distance in NQ points. Risk is a fixed $2,000 either way: a wider stop means fewer contracts.
 """
     Path(args.out).write_text(text)
     print("\n" + verdict + f"\nWrote {args.out}")

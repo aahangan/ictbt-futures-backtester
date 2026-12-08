@@ -154,3 +154,16 @@ def test_prop_account_needs_explicit_permission():
     p = subprocess.run([sys.executable, str(ROOT / "run_bot.py"), "--mode", "ninjatrader", "--account", "LUCID123"],
                        capture_output=True, text=True, env=env, cwd=ROOT, input="")
     assert p.returncode != 0 and "Refusing account 'LUCID123'" in (p.stdout + p.stderr)
+
+
+def test_trailing_stop_sends_change_for_the_stop_order(nt):
+    from ictbt import Config
+    b = _broker(nt.base, cfg=Config.evaluation_fast())
+    b.place_bracket(1, 2, 20_950.0, 21_200.0)                 # filled at 21,000 -> 1R = 50 points
+    b.on_bar("t1", 21_000, 21_040, 20_990, 21_030)            # +0.8R: nothing
+    b.on_bar("t2", 21_030, 21_060, 21_020, 21_050)            # +1.2R: stop to 21,010
+    time.sleep(0.2)
+    change = [l for l in nt.lines if l.startswith("CHANGE")]
+    assert len(change) == 1
+    f = change[0].split(";")
+    assert f[4] == "2" and f[7] == "21010.00" and f[10].endswith("S")

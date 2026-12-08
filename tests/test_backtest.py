@@ -160,3 +160,44 @@ def test_london_window_does_not_peek(pair, both):
     a = both.trades[both.trades.exit_time < cut][COLS].reset_index(drop=True)
     b = part.trades[part.trades.exit_reason != "eod_data"][COLS].reset_index(drop=True)
     pd.testing.assert_frame_equal(a, b)
+
+
+# ---------- trailing stop ----------
+
+from ictbt.engine import trailed_stop   # noqa: E402
+
+TRAIL = Config.evaluation_fast().with_(extra_windows=(LONDON_WINDOW,))      # trail_after_r=1.0 by default
+
+
+def test_trailed_stop_rule():
+    cfg = TRAIL
+    # long from 100, stop 90 (1R = 10 points)
+    assert trailed_stop(1, 100, 90, 90, 109.75, cfg) == 90          # not yet +1R: unchanged
+    assert trailed_stop(1, 100, 90, 90, 110, cfg) == 100            # +1R: break-even
+    assert trailed_stop(1, 100, 90, 100, 117.3, cfg) == 107.25      # trails 1R behind best, on a tick
+    assert trailed_stop(1, 100, 90, 107.25, 112, cfg) == 107.25     # never moves back
+    assert trailed_stop(-1, 100, 110, 110, 85, cfg) == 95           # short mirror
+    assert trailed_stop(1, 100, 90, 90, 130, Config()) == 90        # off by default outside evaluation_fast
+
+
+@pytest.fixture(scope="module")
+def trail(pair):
+    return run(*pair[:2], TRAIL, pair[2])
+
+
+def test_trailing_stop_only_tightens_and_exits_are_labelled(trail):
+    tr = trail.trades
+    tightened = (tr.stop - tr.init_stop) * tr.direction
+    assert (tightened >= 0).all()
+    assert set(tr.exit_reason) <= {"stop", "trail", "target", "time", "eod_data"}
+    assert (tr.exit_reason == "trail").any(), "expected some trailed exits in the sample"
+    assert (tr[tr.exit_reason == "trail"].pnl > -tr[tr.exit_reason == "trail"].risk_usd * 0.2).all()   # >= ~break-even
+
+
+def test_trailing_stop_does_not_peek(pair, trail):
+    nq, es, htf = pair
+    cut = nq.index[int(len(nq) * 0.6)]
+    part = run(nq[nq.index < cut], es[es.index < cut], TRAIL, htf[htf.index < cut])
+    a = trail.trades[trail.trades.exit_time < cut][COLS].reset_index(drop=True)
+    b = part.trades[part.trades.exit_reason != "eod_data"][COLS].reset_index(drop=True)
+    pd.testing.assert_frame_equal(a, b)

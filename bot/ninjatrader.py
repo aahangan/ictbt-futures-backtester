@@ -69,7 +69,8 @@ class NinjaTraderBroker:
     target are placed as one OCO pair. Exits are then managed by NinjaTrader, not by this process."""
 
     def __init__(self, account: str, instrument: str, nt_dir: Optional[Path] = None,
-                 fill_timeout_s: float = 15.0, stale_after_s: float = 30.0, poll_s: float = 0.25):
+                 fill_timeout_s: float = 15.0, stale_after_s: float = 30.0, poll_s: float = 0.25, cfg=None):
+        self.cfg = cfg                                 # strategy config: used for the trailing-stop rule
         self.account, self.instrument = account, instrument
         base = Path(nt_dir or default_nt_dir())
         self.incoming, self.state_path = base / "incoming", base / "ictbt" / "account_state.json"
@@ -150,8 +151,10 @@ class NinjaTraderBroker:
         oco = f"{tag}OCO"
         self._place(exit_side, qty, "STOPMARKET", stop=float(stop), oco=oco, order_id=f"{tag}S")
         self._place(exit_side, qty, "LIMIT", limit=float(target), oco=oco, order_id=f"{tag}T")
-        self._open = dict(direction=direction, qty=qty, entry=float(st["avg_price"]), stop=stop, target=target,
+        entry = float(st["avg_price"])
+        self._open = dict(direction=direction, qty=qty, entry=entry, stop=float(stop), target=target,
                           equity_at_entry=eq, **(meta or {}))
+        self._trail = dict(tag=tag, init_stop=float(stop), best=entry)
         return self._open
 
     def flatten(self, reason, ts=None, price=None):
@@ -163,8 +166,20 @@ class NinjaTraderBroker:
         self._record_close(ts, reason)
 
     def on_bar(self, ts, o, h, l, c):
+        cfg = self.cfg
         if self._open and self.position() == 0:
             self._record_close(ts, "bracket")
+        elif self._open and cfg is not None and cfg.trail_after_r is not None:
+            from ictbt.engine import trailed_stop
+            op, tr = self._open, self._trail
+            d = op["direction"]
+            tr["best"] = max(tr["best"], h) if d > 0 else min(tr["best"], l)
+            new = trailed_stop(d, op["entry"], tr["init_stop"], op["stop"], tr["best"], cfg)
+            if new != op["stop"]:
+                # CHANGE;;;;QTY;;LIMIT;STOP;;;ORDER ID;;  (NinjaTrader ATI): move the working stop order
+                self._send("CHANGE", None, None, None, int(op["qty"]), None, None, float(new), None, None,
+                           f"{tr['tag']}S", None, None)
+                op["stop"] = new
 
     def _record_close(self, ts, reason):
         if not self._open:

@@ -98,6 +98,7 @@ def main():
         from bot.feeds import YahooFeed
         state = ROOT / "bot_logs" / "paper_broker.pkl"
         broker = pickle.loads(state.read_bytes()) if state.exists() else PaperBroker(cfg)
+        broker.cfg = cfg               # the saved account keeps its balance, but always uses today's rules
         feed, poll, check_stale = YahooFeed(), args.poll or 60, False
         print(f"PAPER mode -- simulated fills, equity ${broker.equity():,.2f}. Yahoo bars are ~10 min delayed.")
     elif args.mode == "ninjatrader":
@@ -111,7 +112,7 @@ def main():
             phrase = f"I ACCEPT RISK ON {account}"
             if input(f'Type "{phrase}" to continue: ').strip() != phrase:
                 raise SystemExit("Not confirmed. Exiting.")
-        broker = NinjaTraderBroker(account, instrument)
+        broker = NinjaTraderBroker(account, instrument, cfg=cfg)
         st = broker.state()
         print(f"NINJATRADER account {account}, trading {instrument}, cash ${float(st['cash_value']):,.2f}, "
               f"position {st['position']}, bridge heartbeat {st['updated_utc']}")
@@ -128,6 +129,9 @@ def main():
             print("LIVE MODE: this sends REAL orders with REAL money to your Tradovate account.")
             if input(f'Type "{CONFIRM}" to continue: ').strip() != CONFIRM:
                 raise SystemExit("Not confirmed. Exiting.")
+        if cfg.trail_after_r is not None:
+            raise SystemExit("The Tradovate broker can't move stops yet, and this profile uses a trailing stop. "
+                             "Use --mode paper or --mode ninjatrader.")
         from bot.tradovate import TradovateAPI, TradovateBroker, TradovateFeed
         api = TradovateAPI(args.mode)
         broker = TradovateBroker(api, cfg.instrument.name)

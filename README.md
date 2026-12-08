@@ -110,6 +110,26 @@ On the same 50 days of Yahoo data it did worse than NY alone, so NY stays the de
 London's 95% confidence interval for expectancy is −0.80R to +0.01R. Fifty days is a small sample, so
 retest this on the 5-year Databento data before ruling it in or out.
 
+### Trailing stop (on in `evaluation_fast`, the bot's profile)
+
+Once a trade is +1R in profit, the stop moves to break-even. From there it follows 1R behind the best price
+reached, and it never moves back. The rule is checked at each 5-minute close and the new stop applies from the
+next bar, the same way in the backtest, the paper broker and NinjaTrader (an ATI `CHANGE` order). Exits from a
+moved stop are labelled `trail`. Settings: `trail_after_r` (None = off) and `trail_r`. The Tradovate broker can't
+move stops yet, so it refuses to run with this profile.
+
+Aug 19 – Dec 7, $2,000 risk, train before Nov 1 / holdout from Nov 1:
+
+| | Train | Holdout | Eval pass rate |
+|---|---|---|---|
+| NY + London, fixed stop | −0.32R | −0.08R | 3% |
+| NY + London, trailing stop | −0.39R | +0.10R | 5% |
+| NY only, fixed stop | −0.13R | +0.34R | 8% |
+| NY only, trailing stop | −0.05R | +0.48R | 24% |
+
+On Dec 8's paper trade (short, +1.3R before reversing) the trailing stop would have closed at +$551 instead
+of −$2,015.50. The samples are small (14–58 trades per cell), so treat these as early readings.
+
 ### Learning from trades
 
 ```bash

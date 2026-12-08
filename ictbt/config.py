@@ -82,6 +82,11 @@ class Config:
     # --- stops / targets (steps 8-9) ---
     stop_buffer_ticks: int = 2
     stop_buffer_atr: float = 0.0               # extra buffer beyond the extreme, in ATR (0 = off; research option)
+    # trailing stop (user's rule, Dec 8): once price has moved trail_after_r R in the trade's favour, the stop
+    # follows trail_r R behind the best price reached, and never moves back. With 1.0/1.0 the stop goes to
+    # break-even at +1R, then trails 1R behind. Evaluated at each bar close; the new stop applies from the next bar.
+    trail_after_r: Optional[float] = None      # None = off (fixed stop, as in REPORT.md)
+    trail_r: float = 1.0
     max_stop_atr: float = 4.0                  # skip if stop wider than 4 ATR
     min_rr: float = 1.0                        # skip if nearest draw < 1R away (we do NOT reach for a farther one)
     eq_tol_atr: float = 0.10                   # equal highs/lows tolerance
@@ -107,6 +112,7 @@ class Config:
     def evaluation_fast(cls, **kw) -> "Config":
         """User-chosen profile: $2,000 risk per trade, sized for a ~10-day median pass on a $50K evaluation
         (run_eval.py). No daily profit cap. With a $2,000 trailing drawdown, one full stop-out reaches the floor."""
+        kw.setdefault("trail_after_r", 1.0)     # user's choice (Dec 8): break-even at +1R, then trail 1R behind
         return cls(risk_usd=2000.0, daily_loss_cap_usd=None, daily_profit_cap_usd=None, **kw)
 
     @property

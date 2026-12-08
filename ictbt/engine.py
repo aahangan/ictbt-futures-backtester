@@ -30,6 +30,20 @@ RTH = (_mins("09:30"), _mins("16:00"))
 ETH_END = _mins("18:00")   # minutes < 18:00 belong to the same trading day's daytime
 
 
+def trailed_stop(direction: int, entry: float, init_stop: float, stop: float, best: float, cfg: Config) -> float:
+    """Stop after a bar closes, given the best price reached so far in the trade. Shared by the backtest and
+    every broker so they move stops identically. Never loosens the stop."""
+    if cfg.trail_after_r is None:
+        return stop
+    tick = cfg.instrument.tick
+    r = abs(entry - init_stop)
+    if r <= 0 or (best - entry) * direction < cfg.trail_after_r * r:
+        return stop
+    raw = best - direction * cfg.trail_r * r
+    new = (np.floor(raw / tick) if direction > 0 else np.ceil(raw / tick)) * tick
+    return max(stop, new) if direction > 0 else min(stop, new)
+
+
 @dataclass
 class Level:
     name: str
@@ -60,6 +74,8 @@ class Trade:
     exit_reason: str = ""
     pnl: float = 0.0
     r: float = 0.0
+    init_stop: float = 0.0
+    best: float = 0.0
 
 
 @dataclass
@@ -237,6 +253,7 @@ def run(nq: pd.DataFrame, es: pd.DataFrame, cfg: Config = Config(), htf_src: Opt
                     pos = Trade(pd.Timestamp(tday[t]), len(risk.results) + 1, d, pd_["signal_time"], idx[t], fill,
                                 pd_["stop"], pd_["target"], pd_["target_name"], pd_["contracts"], pd_["risk_usd"],
                                 pd_["trigger"], pd_["confluence"], pd_["mode"])
+                    pos.init_stop, pos.best = pos.stop, fill
 
         # ---- 2. manage open position on this bar ----
         if pos is not None:
@@ -249,10 +266,14 @@ def run(nq: pd.DataFrame, es: pd.DataFrame, cfg: Config = Config(), htf_src: Opt
                 tgt_hit = (h[t] >= pos.target + tt) if d > 0 else (l[t] <= pos.target - tt)
                 if stop_hit and (not tgt_hit or cfg.same_bar_stop_first):
                     px = min(pos.stop, o[t]) if d > 0 else max(pos.stop, o[t])
-                    close_pos(t, px - d * cfg.slippage_ticks_market * tick, "stop")
+                    close_pos(t, px - d * cfg.slippage_ticks_market * tick,
+                              "stop" if pos.stop == pos.init_stop else "trail")
                 elif tgt_hit:
                     px = max(pos.target, o[t]) if d > 0 else min(pos.target, o[t])
                     close_pos(t, px, "target")
+                if pos is not None:                 # still open: trail the stop for the next bar
+                    pos.best = max(pos.best, h[t]) if d > 0 else min(pos.best, l[t])
+                    pos.stop = trailed_stop(d, pos.entry, pos.init_stop, pos.stop, pos.best, cfg)
 
         # ---- 3. bar t is now closed: update knowledge ----
         upd("day", h[t], l[t])

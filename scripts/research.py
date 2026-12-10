@@ -46,6 +46,25 @@ STOP_VARIANTS = {
     "buffer 1 ATR, max stop 6 ATR": dict(stop_buffer_atr=1.0, max_stop_atr=6.0),
 }
 
+NY = dict(extra_windows=())
+TARGET_VARIANTS = {
+    "current rules (NY + London)": {},
+    "cap 1R": dict(target_cap_r=1.0),
+    "cap 1.25R": dict(target_cap_r=1.25),
+    "cap 1.5R": dict(target_cap_r=1.5),
+    "cap 2R": dict(target_cap_r=2.0),
+    "cap 3R": dict(target_cap_r=3.0),
+    "cap 1.5R, no trailing stop": dict(target_cap_r=1.5, trail_after_r=None),
+    "cap 2R, no trailing stop": dict(target_cap_r=2.0, trail_after_r=None),
+    "half off at 1R, rest to target": dict(partial_r=1.0),
+    "half off at 1.5R, rest to target": dict(partial_r=1.5),
+    "half off at 2R, rest to target": dict(partial_r=2.0),
+    "NY only": NY,
+    "NY only, half off at 1R": dict(NY, partial_r=1.0),
+    "NY only, cap 1.5R": dict(NY, target_cap_r=1.5),
+    "NY only, cap 2R": dict(NY, target_cap_r=2.0),
+}
+
 # Each variant changes one idea. Several come straight from the trade review (stops too tight, targets).
 VARIANTS = {
     "current rules (NY + London)": {},
@@ -80,8 +99,8 @@ def main():
     ap.add_argument("--data", default=str(ROOT / "data"))
     ap.add_argument("--out", default=str(ROOT / "RESEARCH.md"))
     ap.add_argument("--min-holdout-trades", type=int, default=15)
-    ap.add_argument("--set", choices=["rules", "stops"], default="rules",
-                    help="rules: one-idea rule changes; stops: stop placement only")
+    ap.add_argument("--set", choices=["rules", "stops", "targets"], default="rules",
+                    help="rules: one-idea rule changes; stops: stop placement; targets: take-profit caps")
     args = ap.parse_args()
 
     nq, es, htf = load_pair(args.data)
@@ -91,7 +110,7 @@ def main():
     days = pd.Index(sorted(set(nq.index.normalize())))
     split = days[int(len(days) * 2 / 3)]
 
-    variants = STOP_VARIANTS if args.set == "stops" else VARIANTS
+    variants = {"stops": STOP_VARIANTS, "targets": TARGET_VARIANTS}.get(args.set, VARIANTS)
     rows, results = [], {}
     for name, kw in variants.items():
         res = run(nq, es, BASE.with_(**kw), htf)               # one causal pass; split trades by date afterwards
@@ -137,7 +156,7 @@ def main():
 
 Data: {args.data}, {days[0]:%Y-%m-%d} to {days[-1]:%Y-%m-%d} ({len(days)} days).
 TRAIN: before {split:%Y-%m-%d}. HOLDOUT: {split:%Y-%m-%d} onward, not used to choose anything.
-Base: the bot's current settings ($2,000 fixed risk, NY + London). Same fills and costs as the backtest.
+Base: the bot's current settings ($2,000 fixed risk, NY + London, trailing stop on). Same fills and costs as the backtest.
 {len(variants) - 1} variants tried ({args.set}): with this many, the best train result is partly luck.
 
 ## Verdict

@@ -87,6 +87,11 @@ class Config:
     # break-even at +1R, then trails 1R behind. Evaluated at each bar close; the new stop applies from the next bar.
     trail_after_r: Optional[float] = None      # None = off (fixed stop, as in REPORT.md)
     trail_r: float = 1.0
+    target_cap_r: Optional[float] = None       # take profit at the nearer of the liquidity target and this many R
+    # partial take profit (research option; backtest only for now): close partial_frac of the contracts once
+    # price trades partial_r R past entry (limit, 1-tick trade-through); the rest runs to the full target
+    partial_r: Optional[float] = None
+    partial_frac: float = 0.5
     max_stop_atr: float = 4.0                  # skip if stop wider than 4 ATR
     min_rr: float = 1.0                        # skip if nearest draw < 1R away (we do NOT reach for a farther one)
     eq_tol_atr: float = 0.10                   # equal highs/lows tolerance

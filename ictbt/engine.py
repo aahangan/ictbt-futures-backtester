@@ -76,6 +76,9 @@ class Trade:
     r: float = 0.0
     init_stop: float = 0.0
     best: float = 0.0
+    signal_price: float = 0.0          # close of the signal bar: stops, targets and R:R are measured from it
+    partial_qty: int = 0               # contracts closed early at the partial take profit
+    partial_pnl: float = 0.0
 
 
 @dataclass
@@ -199,8 +202,9 @@ def run(nq: pd.DataFrame, es: pd.DataFrame, cfg: Config = Config(), htf_src: Opt
         nonlocal pos, equity
         p = pos
         p.exit_time, p.exit, p.exit_reason = idx[t], price, reason
-        gross = (price - p.entry) * p.direction * inst.point_value * p.contracts
-        p.pnl = gross - inst.commission_rt * p.contracts
+        rest = p.contracts - p.partial_qty
+        gross = (price - p.entry) * p.direction * inst.point_value * rest
+        p.pnl = gross - inst.commission_rt * rest + p.partial_pnl
         p.r = p.pnl / p.risk_usd
         equity += p.pnl
         risk.results.append(p.pnl)
@@ -253,7 +257,7 @@ def run(nq: pd.DataFrame, es: pd.DataFrame, cfg: Config = Config(), htf_src: Opt
                     pos = Trade(pd.Timestamp(tday[t]), len(risk.results) + 1, d, pd_["signal_time"], idx[t], fill,
                                 pd_["stop"], pd_["target"], pd_["target_name"], pd_["contracts"], pd_["risk_usd"],
                                 pd_["trigger"], pd_["confluence"], pd_["mode"])
-                    pos.init_stop, pos.best = pos.stop, fill
+                    pos.init_stop, pos.best, pos.signal_price = pos.stop, fill, pd_["ref"]
 
         # ---- 2. manage open position on this bar ----
         if pos is not None:
@@ -268,9 +272,20 @@ def run(nq: pd.DataFrame, es: pd.DataFrame, cfg: Config = Config(), htf_src: Opt
                     px = min(pos.stop, o[t]) if d > 0 else max(pos.stop, o[t])
                     close_pos(t, px - d * cfg.slippage_ticks_market * tick,
                               "stop" if pos.stop == pos.init_stop else "trail")
-                elif tgt_hit:
-                    px = max(pos.target, o[t]) if d > 0 else min(pos.target, o[t])
-                    close_pos(t, px, "target")
+                else:
+                    # partial take profit, then the full target, in that order within the bar
+                    if cfg.partial_r is not None and pos.partial_qty == 0:
+                        pq = int(pos.contracts * cfg.partial_frac)
+                        raw = pos.entry + d * cfg.partial_r * abs(pos.entry - pos.init_stop)
+                        ptgt = (np.floor(raw / tick) if d > 0 else np.ceil(raw / tick)) * tick
+                        if (1 <= pq < pos.contracts and (pos.target - ptgt) * d > 0
+                                and ((h[t] >= ptgt + tt) if d > 0 else (l[t] <= ptgt - tt))):
+                            px = max(ptgt, o[t]) if d > 0 else min(ptgt, o[t])
+                            pos.partial_qty = pq
+                            pos.partial_pnl = (px - pos.entry) * d * inst.point_value * pq - inst.commission_rt * pq
+                    if tgt_hit:
+                        px = max(pos.target, o[t]) if d > 0 else min(pos.target, o[t])
+                        close_pos(t, px, "target")
                 if pos is not None:                 # still open: trail the stop for the next bar
                     pos.best = max(pos.best, h[t]) if d > 0 else min(pos.best, l[t])
                     pos.stop = trailed_stop(d, pos.entry, pos.init_stop, pos.stop, pos.best, cfg)
@@ -397,6 +412,10 @@ def run(nq: pd.DataFrame, es: pd.DataFrame, cfg: Config = Config(), htf_src: Opt
             if (tgt - ref) * d < cfg.min_rr * dist:
                 skips["rr_below_min"] += 1
                 continue
+            if cfg.target_cap_r is not None and (tgt - ref) * d > cfg.target_cap_r * dist:
+                raw = ref + d * cfg.target_cap_r * dist          # nearer fixed-R target, on a tick toward entry
+                tgt = (np.floor(raw / tick) if d > 0 else np.ceil(raw / tick)) * tick
+                tname = f"{cfg.target_cap_r:g}R cap ({tname})"
             risk_usd = risk.risk_budget(equity)
             per_contract = (dist + cfg.slippage_ticks_market * tick) * inst.point_value + inst.commission_rt
             contracts = int(risk_usd // per_contract)
@@ -405,7 +424,7 @@ def run(nq: pd.DataFrame, es: pd.DataFrame, cfg: Config = Config(), htf_src: Opt
                 continue
             pending = dict(dir=d, stop=stop, target=tgt, target_name=tname, contracts=contracts,
                            risk_usd=contracts * per_contract, trigger=trig, confluence=conf, mode=mode,
-                           signal_time=idx[t])
+                           signal_time=idx[t], ref=ref)
             break
 
     final_pending = pending if (pending is not None and pending["signal_time"] == idx[-1]) else None

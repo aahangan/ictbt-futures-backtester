@@ -91,6 +91,8 @@ def main():
     print(f"Risk profile: {args.profile}, entry windows (ET): "
           + ", ".join(f"{a}-{b}" for a, b in cfg.windows))
 
+    if cfg.partial_r is not None:
+        raise SystemExit("The partial take profit is a backtest research option; the brokers don't support it yet.")
     if args.replay:
         return replay(args.replay, cfg, bcfg)
 

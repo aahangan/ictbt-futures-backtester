@@ -201,3 +201,34 @@ def test_trailing_stop_does_not_peek(pair, trail):
     a = trail.trades[trail.trades.exit_time < cut][COLS].reset_index(drop=True)
     b = part.trades[part.trades.exit_reason != "eod_data"][COLS].reset_index(drop=True)
     pd.testing.assert_frame_equal(a, b)
+
+
+def test_target_cap_never_aims_beyond_the_cap(pair):
+    cfg = TRAIL.with_(target_cap_r=1.5)
+    tr = run(*pair[:2], cfg, pair[2]).trades
+    d = tr.direction
+    ref = tr.signal_price
+    assert len(tr) and ((tr.target - ref) * d <= 1.5 * (ref - tr.init_stop) * d + 1e-9).all()
+    assert tr.target_name.str.contains("1.5R cap").any()
+
+
+def test_partial_take_profit_accounting(pair):
+    tr = run(*pair[:2], TRAIL.with_(partial_r=1.0), pair[2]).trades
+    part = tr[tr.partial_qty > 0]
+    assert len(part), "expected some partial exits in the sample"
+    assert (part.partial_qty < part.contracts).all() and (part.partial_pnl > 0).all()
+    inst = TRAIL.instrument
+    rest = part.contracts - part.partial_qty
+    expect = (part.exit - part.entry) * part.direction * inst.point_value * rest - inst.commission_rt * rest + part.partial_pnl
+    assert np.allclose(part.pnl, expect)
+
+
+def test_partial_take_profit_does_not_peek(pair):
+    nq, es, htf = pair
+    cfg = TRAIL.with_(partial_r=1.0)
+    full = run(nq, es, cfg, htf)
+    cut = nq.index[int(len(nq) * 0.6)]
+    part = run(nq[nq.index < cut], es[es.index < cut], cfg, htf[htf.index < cut])
+    a = full.trades[full.trades.exit_time < cut][COLS + ["partial_qty"]].reset_index(drop=True)
+    b = part.trades[part.trades.exit_reason != "eod_data"][COLS + ["partial_qty"]].reset_index(drop=True)
+    pd.testing.assert_frame_equal(a, b)

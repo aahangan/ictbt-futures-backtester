@@ -41,7 +41,14 @@ def session_of(ts: pd.Timestamp) -> str:
 
 def review_trade(t, bars: pd.DataFrame) -> dict:
     d = int(t["direction"])
-    risk_pts = abs(t["entry"] - t["stop"])
+    # 1R in points, from the dollars at risk when the trade was opened. Not from t["stop"]: with the trailing
+    # stop that is where the stop ended up (break-even or better), which would make R zero or meaningless.
+    from ictbt import Instrument
+    inst = Instrument()
+    if pd.notna(t.get("risk_usd")) and t.get("qty"):
+        risk_pts = (float(t["risk_usd"]) / float(t["qty"]) - inst.commission_rt) / inst.point_value
+    else:
+        risk_pts = abs(t["entry"] - t["stop"])
     day_end = t["entry_time"].normalize() + pd.Timedelta(hours=15, minutes=55)
     held = bars[(bars.index >= t["entry_time"]) & (bars.index < t["exit_time"] + pd.Timedelta("5min"))]
     after = bars[(bars.index >= t["exit_time"] + pd.Timedelta("5min")) & (bars.index < day_end)]
@@ -57,12 +64,15 @@ def review_trade(t, bars: pd.DataFrame) -> dict:
         target_r=round(abs(t["target"] - t["entry"]) / risk_pts, 2) if risk_pts else None,
         later="",
     )
-    if t["exit_reason"] == "stop" and len(after):
+    if t["exit_reason"] in ("stop", "trail") and len(after):
         hit_target = (after.high >= t["target"]).any() if d > 0 else (after.low <= t["target"]).any()
         further = ((t["entry"] - after.low.min()) if d > 0 else (after.high.max() - t["entry"])) / risk_pts
-        out["later"] = ("reached target later (stop too tight?)" if hit_target
-                        else f"kept going against: {further:.1f}R past entry" if further >= 2
-                        else "chopped around")
+        if t["exit_reason"] == "trail":
+            out["later"] = "trailed out; reached target later" if hit_target else "trailed out; target not reached"
+        else:
+            out["later"] = ("reached target later (stop too tight?)" if hit_target
+                            else f"kept going against: {further:.1f}R past entry" if further >= 2
+                            else "chopped around")
     return out
 
 
@@ -84,6 +94,10 @@ def lessons(rv: pd.DataFrame) -> list:
         near = (stops.mfe_r >= 1).sum()
         out.append(f"{near} of the stopped trades were 1R+ in profit first (a break-even or partial rule "
                    f"would have saved them). Average best move before the stop: {stops.mfe_r.mean():.2f}R.")
+    trails = rv[rv.result == "trail"]
+    if len(trails):
+        out.append(f"{len(trails)} trades exited on the trailing stop, net ${trails.pnl.sum():+,.0f} "
+                   f"(average best move {trails.mfe_r.mean():.2f}R before the stop moved).")
     for col in ("trigger", "target_name"):
         g = rv.groupby(col).pnl.agg(["count", "sum"])
         out.append(f"By {col}: " + ", ".join(f"{k} {int(r['count'])} trades ${r['sum']:+,.0f}" for k, r in g.iterrows()))

@@ -40,3 +40,12 @@ def test_load_trades_reads_exit_events(tmp_path):
         dict(event="new_day"), dict(event="exit", entry_time="2026-12-03 02:35:00", exit_time="2026-12-03 03:00:00",
                                     signal_time="2026-12-03 02:30:00", pnl=-1.0)]))
     assert len(load_trades(j)) == 1 and len(load_trades(j, since="2026-12-04")) == 0
+
+
+def test_trailed_trade_measures_r_from_the_dollars_at_risk():
+    # 2 contracts: risk $43 = (10 pts * $2 + $1.50 commission) * 2 -> 1R = 10 points
+    t = _trade(exit_time=pd.Timestamp("2026-12-03 03:00"), stop=100.0, exit=99.75, pnl=-4.0, exit_reason="trail",
+               risk_usd=43.0)
+    r = review_trade(t, _bars())
+    assert r["mae_r"] == 1.1 and r["later"] == "trailed out; reached target later"
+    assert "trailing stop" in " ".join(lessons(__import__("pandas").DataFrame([r])))

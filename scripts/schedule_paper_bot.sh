@@ -1,10 +1,11 @@
 #!/bin/bash
 # Run the paper bot automatically every weekday (macOS launchd).
 #
-#   scripts/schedule_paper_bot.sh install [profile] [YYYY-MM-DD|-] [ny|london|both]
+#   scripts/schedule_paper_bot.sh install [profile] [YYYY-MM-DD|-] [ny|london|both] [shadows]
 #   scripts/schedule_paper_bot.sh uninstall
 #   scripts/schedule_paper_bot.sh status
 #
+# "shadows" also runs the shadow bots (bot/shadows.py) beside the main bot, each with its own paper account.
 # ny (default): starts 09:15 ET Mon-Fri. london/both: starts 01:45 ET Mon-Fri (the evening before, in
 # US time zones west of ET), with a 09:15 ET backup start. launchd never runs a second copy while one is
 # running, so the backup only matters if the overnight start was missed. The bot stops at 16:15 ET.
@@ -19,6 +20,8 @@ START_DATE="${3:-}"
 [ "$START_DATE" = "-" ] && START_DATE=""
 SESSIONS="${4:-ny}"
 case "$SESSIONS" in ny|london|both) ;; *) echo "sessions must be ny, london or both"; exit 1 ;; esac
+SHADOWS="${5:-}"
+case "$SHADOWS" in ""|shadows) ;; *) echo "5th argument must be 'shadows' or empty"; exit 1 ;; esac
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 
@@ -55,7 +58,7 @@ for hh, mm in times:
     echo '  <key>ProgramArguments</key><array>'
     echo '    <string>/usr/bin/caffeinate</string><string>-i</string>'
     echo "    <string>$ROOT/.venv/bin/python</string><string>-u</string><string>$ROOT/run_bot.py</string>"
-    echo "    <string>--mode</string><string>paper</string><string>--until</string><string>16:15</string><string>--profile</string><string>$PROFILE</string><string>--sessions</string><string>$SESSIONS</string>${START_DATE:+<string>--not-before</string><string>$START_DATE</string>}"
+    echo "    <string>--mode</string><string>paper</string><string>--until</string><string>16:15</string><string>--profile</string><string>$PROFILE</string><string>--sessions</string><string>$SESSIONS</string>${SHADOWS:+<string>--shadows</string>}${START_DATE:+<string>--not-before</string><string>$START_DATE</string>}"
     echo '  </array>'
     echo '  <key>StartCalendarInterval</key><array>'
     while read -r D HH MM; do
@@ -73,7 +76,7 @@ for hh, mm in times:
     sleep 0.5
   done
   launchctl bootstrap "gui/$(id -u)" "$PLIST"
-  echo "Installed: paper bot ($PROFILE, sessions: $SESSIONS), stops 16:15 ET${START_DATE:+, beginning $START_DATE}."
+  echo "Installed: paper bot ($PROFILE, sessions: $SESSIONS${SHADOWS:+, with shadow bots}), stops 16:15 ET${START_DATE:+, beginning $START_DATE}."
   echo "Starts (local weekday 0=Sun, hour, minute):"
   echo "$STARTS" | sed 's/^/  /'
   echo "Log: $ROOT/bot_logs/scheduled.log   Journal: $ROOT/bot_logs/journal.jsonl"

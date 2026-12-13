@@ -156,6 +156,29 @@ to the next, even 2–3 bars after it closed. Over 8 minutes, opens and closes f
 signal can therefore appear live and not in a later backtest, or the other way round, as on Dec 7. The bot logs
 the bars behind every order so this can be checked. NinjaTrader's exchange data doesn't have this problem.
 
+### Shadow bots (paper A/B tests)
+
+```bash
+python run_bot.py --profile evaluation_fast --sessions both --shadows
+scripts/schedule_paper_bot.sh install evaluation_fast - both shadows
+.venv/bin/python scripts/scoreboard.py       # main vs shadows over the same days -> bot_logs/scoreboard.md
+```
+
+Five copies of one bot would take identical trades, since the rules are deterministic. Instead, `--shadows`
+runs four variants beside the main bot on the same bars, each changing one setting:
+
+| shadow | change from the main bot |
+|---|---|
+| `ny_only` | New York session only (no London) |
+| `half_off_1r` | half the contracts off at +1R, rest to the liquidity target |
+| `stop_1_5atr` | stop 1.5 ATR further away |
+| `no_trail` | no trailing stop (fixed stop and target) |
+
+Each shadow is paper-only, with its own $50,000 account and journal in `bot_logs/shadows/<name>/`. The main bot's
+account, journal and orders are untouched, and an error in a shadow is logged in its own journal only. The data
+is downloaded once and shared. The replay test checks every shadow against the backtest, like the main bot.
+Each bot gets at most 2 trades a day, so treat differences under ~30 trades per bot as noise.
+
 ## Prop-firm evaluation mode
 
 `Config.evaluation()` switches the bot to fixed-dollar risk, with a daily loss cap and a daily profit cap so one big

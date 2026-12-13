@@ -7,6 +7,7 @@ import pytest
 
 from bot.brokers import PaperBroker
 from bot.runner import BotConfig, TradingBot
+from bot.shadows import SHADOWS, ShadowSet
 from ictbt import LONDON_WINDOW, Config, run
 from ictbt.data import load_pair
 
@@ -28,11 +29,15 @@ def _bot(tmp_path, cfg=Config(), **kw):
                                                       kill_file=str(tmp_path / "KILL"), **kw))
 
 
+_EF = Config.evaluation_fast().with_(extra_windows=(LONDON_WINDOW,))
+
+
 @pytest.mark.parametrize("cfg,cap", [
     (Config(), 10),
     (Config().with_(extra_windows=(LONDON_WINDOW,)), 10),
     (Config.evaluation_fast().with_(extra_windows=(LONDON_WINDOW,)), 100),   # what the scheduled bot runs
-], ids=["ny", "ny+london", "eval_fast+london"])
+] + [(_EF.with_(**kw), 100) for _, kw in SHADOWS.values()],      # every shadow bot, too
+   ids=["ny", "ny+london", "eval_fast+london"] + [f"shadow_{n}" for n in SHADOWS])
 def test_bot_replay_matches_backtest(pair, tmp_path, cfg, cap):
     """The bot must take exactly the backtest's trades: same entries, stops, targets, exits."""
     nq, es, htf = pair
@@ -131,3 +136,60 @@ def test_yahoo_feed_downloads_history_once_then_only_recent_bars(monkeypatch):
     assert len(nq2) == 11 and nq2.index[-1] == pd.Timestamp("2026-12-03 09:50")   # 9:55 is still forming
     assert nq2.loc["2026-12-03 09:45", "close"] == 4.0                     # revised bar replaced the cached one
     assert nq2.loc["2026-12-03 09:40", "close"] == 1.0 and len(es2) == 11
+
+
+def test_shadows_have_own_accounts_and_never_break_the_main_bot(pair, tmp_path):
+    nq, es, htf = pair
+    cfg = _EF
+    broker, bot = _bot(tmp_path, cfg, max_contracts=100)
+    sh = ShadowSet(cfg, bot.bcfg, tmp_path / "shadows")
+    assert [s.name for s in sh.shadows] == list(SHADOWS)
+    assert all(s.broker is not broker and s.broker.equity() == 50_000 for s in sh.shadows)
+    sh.shadows[0].bot.on_bars = lambda *a, **k: 1 / 0          # one shadow blows up
+    window = nq[nq.index <= nq.index[-300]]
+    bot.on_bars(window, es, htf)
+    sh.on_bars(window, es, htf, None)                          # must not raise
+    bad = (tmp_path / "shadows" / sh.shadows[0].name / "journal.jsonl").read_text()
+    assert "ZeroDivisionError" in bad
+    for s in sh.shadows[1:]:
+        assert s.state.exists() and s.bot.last_bar == window.index[-1]
+    assert "error" not in (tmp_path / "logs" / "journal.jsonl").read_text()
+    # a restart picks up each shadow's saved account, not a fresh one
+    sh.shadows[1].broker._equity = 12_345.0
+    sh.shadows[1].save()
+    again = ShadowSet(cfg, bot.bcfg, tmp_path / "shadows")
+    assert again.shadows[1].broker.equity() == 12_345.0
+
+
+def test_paper_broker_partial_take_profit():
+    cfg = Config.evaluation_fast().with_(partial_r=1.0, trail_after_r=None)
+    b = PaperBroker(cfg)
+    b.place_bracket(1, 10, 99.0, 110.0)
+    t0 = pd.Timestamp("2026-12-01 09:30")
+    b.on_bar(t0, 100.0, 100.5, 99.5, 100.0)                   # fill at 100.25 (1 tick slip), R = 1.25
+    b.on_bar(t0 + pd.Timedelta("5min"), 100.5, 101.75, 100.25, 101.5)   # partial at 101.5 (needs 101.75)
+    assert b._pos.partial_qty == 5
+    b.on_bar(t0 + pd.Timedelta("10min"), 101.0, 101.0, 98.5, 99.0)      # rest stopped at 99 - 1 tick
+    t = b.closed_trades()[0]
+    inst = cfg.instrument
+    expect = (101.5 - 100.25) * inst.point_value * 5 + (98.75 - 100.25) * inst.point_value * 5 - inst.commission_rt * 10
+    assert t["partial_qty"] == 5 and t["pnl"] == pytest.approx(expect)
+
+
+def test_scoreboard_compares_the_same_days(tmp_path):
+    import json
+    from scripts.scoreboard import build
+    logs = tmp_path / "bot_logs"
+    def write(path, events):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("\n".join(json.dumps(e) for e in events) + "\n")
+    old = dict(event="exit", entry_time="2026-12-03 02:30:00", pnl=-1000.0)
+    new = dict(event="exit", entry_time="2026-12-14 09:40:00", pnl=500.0)
+    write(logs / "journal.jsonl", [old, new, dict(event="scheduled_stop", equity=39_500.0)])
+    for n in SHADOWS:
+        write(logs / "shadows" / n / "journal.jsonl",
+              [dict(event="new_day", day="2026-12-14 00:00:00", equity=50_000.0), dict(new, pnl=-200.0)])
+    text = build(logs)
+    assert "| main | current rules (NY + London, trailing stop) | 1 | 1 | 100% | +500 | 39,500 |" in text
+    assert text.count("| -200 |") == len(SHADOWS)
+    assert "Main bot since it began: 2 trades, net -500." in text

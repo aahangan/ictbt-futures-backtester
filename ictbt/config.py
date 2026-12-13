@@ -88,7 +88,7 @@ class Config:
     trail_after_r: Optional[float] = None      # None = off (fixed stop, as in REPORT.md)
     trail_r: float = 1.0
     target_cap_r: Optional[float] = None       # take profit at the nearer of the liquidity target and this many R
-    # partial take profit (research option; backtest only for now): close partial_frac of the contracts once
+    # partial take profit (research option; backtest and paper shadow bots only): close partial_frac of the contracts once
     # price trades partial_r R past entry (limit, 1-tick trade-through); the rest runs to the full target
     partial_r: Optional[float] = None
     partial_frac: float = 0.5

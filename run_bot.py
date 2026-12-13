@@ -4,6 +4,7 @@
     python run_bot.py --mode demo --check      # Tradovate demo: log in, show account/symbols, place nothing
     python run_bot.py --mode demo              # Tradovate demo account (fake money)
     python run_bot.py --replay 2026-10-01      # replay data/ through the bot from a date (dev check)
+    python run_bot.py --shadows                # paper, plus 4 shadow bots (one changed setting each, own accounts)
     python run_bot.py --mode ninjatrader --check            # NinjaTrader (Windows): show bridge status, no orders
     python run_bot.py --mode ninjatrader --account Sim101   # NinjaTrader's simulator account
 
@@ -77,8 +78,12 @@ def main():
                     help="risk profile: standard (1%%), evaluation ($200), evaluation_fast ($2,000)")
     ap.add_argument("--sessions", choices=["ny", "london", "both"], default="ny",
                     help="entry windows: ny (09:30-11:00 ET, default), london (02:00-05:00 ET) or both")
+    ap.add_argument("--shadows", action="store_true",
+                    help="paper mode: also run the shadow bots in bot/shadows.py on the same bars (own accounts)")
     args = ap.parse_args()
     load_dotenv()
+    if args.shadows and args.mode != "paper":
+        raise SystemExit("--shadows is for paper mode only.")
     if args.not_before and now_et().date() < pd.Timestamp(args.not_before).date():
         print(f"{now_et():%Y-%m-%d %H:%M} ET: scheduled to start on {args.not_before}; not running today.")
         return
@@ -144,12 +149,20 @@ def main():
         feed, poll, check_stale, state = TradovateFeed(api), args.poll or 5, True, None
 
     bot = TradingBot(broker, cfg, bcfg, check_stale=check_stale)
+    shadows = None
+    if args.shadows:
+        from bot.shadows import ShadowSet
+        shadows = ShadowSet(cfg, bcfg, ROOT / "bot_logs" / "shadows")
+        for sh in shadows.shadows:
+            print(f"  shadow {sh.name}: {sh.desc} -- equity ${sh.broker.equity():,.2f}")
     print(f"Running. Journal: {bcfg.log_dir}/journal.jsonl. Create a file named KILL here to flatten and stop.")
     try:
         while True:
             now = now_et()
             if args.until and now.strftime("%H:%M") >= args.until:
                 bot.log("scheduled_stop", ts=now, equity=broker.equity(), position=broker.position())
+                if shadows:
+                    shadows.log_all("scheduled_stop", ts=now)
                 print(f"{now:%H:%M} scheduled stop. Equity ${broker.equity():,.2f}, position {broker.position()}")
                 break
             try:
@@ -160,6 +173,9 @@ def main():
                         print(f"{now:%H:%M:%S} ORDER {order}")
                     if state:
                         state.write_bytes(pickle.dumps(broker))
+                    if shadows:                         # after the main bot; their errors never reach it
+                        for name, o in shadows.on_bars(nq, es, htf, now).items():
+                            print(f"{now:%H:%M:%S} shadow {name} order: {o['direction']:+d} x{o['qty']}")
             except SystemExit:
                 raise
             except Exception as e:                      # keep running through transient feed/API errors

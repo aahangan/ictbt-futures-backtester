@@ -12,6 +12,7 @@ PaperBroker applies exactly the backtest's fill rules, so paper results are comp
 from dataclasses import dataclass, field
 from typing import List, Optional
 
+import numpy as np
 import pandas as pd
 
 from ictbt.config import Config
@@ -29,6 +30,8 @@ class _Position:
     meta: dict = field(default_factory=dict)
     init_stop: float = 0.0
     best: float = 0.0
+    partial_qty: int = 0          # contracts already closed at the partial take profit (shadow research bots)
+    partial_pnl: float = 0.0
 
 
 class PaperBroker:
@@ -89,18 +92,36 @@ class PaperBroker:
             if stop_hit and (not tgt_hit or self.cfg.same_bar_stop_first):
                 px = min(pos.stop, o) if d > 0 else max(pos.stop, o)
                 self._close(ts, px - d * slip, "stop" if pos.stop == pos.init_stop else "trail")
-            elif tgt_hit:
-                self._close(ts, max(pos.target, o) if d > 0 else min(pos.target, o), "target")
+            else:
+                self._partial(pos, o, h, l, tt)         # same order as the backtest: partial, then full target
+                if tgt_hit:
+                    self._close(ts, max(pos.target, o) if d > 0 else min(pos.target, o), "target")
             if self._pos:                               # still open: trail the stop, exactly as the backtest does
                 pos.best = max(pos.best, h) if d > 0 else min(pos.best, l)
                 pos.stop = trailed_stop(d, pos.entry, pos.init_stop, pos.stop, pos.best, self.cfg)
 
     # --- internals ---
+    def _partial(self, pos, o, h, l, tt):
+        """Optional partial take profit (cfg.partial_r), the backtest engine's rule exactly."""
+        cfg, tick, d = self.cfg, self.cfg.instrument.tick, pos.direction
+        if getattr(cfg, "partial_r", None) is None or pos.partial_qty:
+            return
+        pq = int(pos.qty * cfg.partial_frac)
+        raw = pos.entry + d * cfg.partial_r * abs(pos.entry - pos.init_stop)
+        ptgt = (np.floor(raw / tick) if d > 0 else np.ceil(raw / tick)) * tick
+        if (1 <= pq < pos.qty and (pos.target - ptgt) * d > 0
+                and ((h >= ptgt + tt) if d > 0 else (l <= ptgt - tt))):
+            px = max(ptgt, o) if d > 0 else min(ptgt, o)
+            inst = cfg.instrument
+            pos.partial_qty = pq
+            pos.partial_pnl = (px - pos.entry) * d * inst.point_value * pq - inst.commission_rt * pq
+
     def _close(self, ts, price, reason):
         pos, inst = self._pos, self.cfg.instrument
-        pnl = (price - pos.entry) * pos.direction * inst.point_value * pos.qty - inst.commission_rt * pos.qty
+        rest = pos.qty - pos.partial_qty
+        pnl = (price - pos.entry) * pos.direction * inst.point_value * rest - inst.commission_rt * rest + pos.partial_pnl
         self._equity += pnl
         self._closed.append(dict(entry_time=pos.entry_time, exit_time=ts, direction=pos.direction, qty=pos.qty,
                                  entry=pos.entry, stop=pos.stop, target=pos.target, exit=price, pnl=pnl,
-                                 exit_reason=reason, **pos.meta))
+                                 exit_reason=reason, partial_qty=pos.partial_qty, **pos.meta))
         self._pos = None

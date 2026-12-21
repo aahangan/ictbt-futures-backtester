@@ -160,6 +160,19 @@ def main():
         while True:
             now = now_et()
             if args.until and now.strftime("%H:%M") >= args.until:
+                # first catch up on bars missed while the Mac slept, so an open trade still gets its 15:55 exit
+                try:
+                    nq, es, htf = feed.bars(now)
+                    if len(nq):
+                        bot.on_bars(nq, es, htf, now)
+                        if shadows:
+                            shadows.on_bars(nq, es, htf, now)
+                        if state:
+                            state.write_bytes(pickle.dumps(broker))
+                except SystemExit:
+                    raise
+                except Exception as e:
+                    bot.log("error", ts=now, error=f"final catch-up before stop: {e!r}")
                 bot.log("scheduled_stop", ts=now, equity=broker.equity(), position=broker.position())
                 if shadows:
                     shadows.log_all("scheduled_stop", ts=now)

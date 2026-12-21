@@ -86,9 +86,15 @@ class TradingBot:
     # ---------- main step ----------
     def on_bars(self, nq: pd.DataFrame, es: pd.DataFrame, htf: pd.DataFrame, now: Optional[pd.Timestamp] = None):
         """Process every completed bar not seen yet. Returns the order placed this call, if any."""
-        new = nq.index if self.last_bar is None else nq.index[nq.index > self.last_bar]
         if self.last_bar is None:
-            new = new[-1:]                    # cold start: don't replay history through the broker
+            # cold start: don't replay history through the broker -- unless the saved account has an open
+            # position or order, whose stop, target and 15:55 exit must see every bar since it was last updated
+            resume = getattr(self.broker, "resume_after", lambda: None)()
+            new = nq.index[nq.index > resume] if resume is not None else nq.index[-1:]
+            if resume is not None:
+                self.log("resume", after=resume, bars=len(new))
+        else:
+            new = nq.index[nq.index > self.last_bar]
         placed = None
         for ts in new:
             placed = self._step(ts, nq, es, htf, now) or placed

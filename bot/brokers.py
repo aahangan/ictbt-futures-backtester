@@ -45,6 +45,7 @@ class PaperBroker:
         self._pos: Optional[_Position] = None
         self._closed: List[dict] = []
         self.skipped_gaps = 0
+        self.last_bar: Optional[pd.Timestamp] = None
 
     # --- interface ---
     def equity(self) -> float:
@@ -67,13 +68,24 @@ class PaperBroker:
     def flatten(self, reason, ts=None, price=None):
         """Close at `price` (already slipped by caller) -- used for time exits and the kill switch."""
         self._pending = None
+        if ts is not None:
+            self.last_bar = ts
         if self._pos and price is not None:
             self._close(ts, price, reason)
 
     def closed_trades(self) -> List[dict]:
         return list(self._closed)
 
+    def resume_after(self) -> Optional[pd.Timestamp]:
+        """When an order or position is open, the last bar this account processed: a restarted bot (e.g.
+        after the Mac slept) must replay every bar since, so stops, targets and the 15:55 exit still apply."""
+        if not (self._pos or self._pending):
+            return None
+        last = getattr(self, "last_bar", None)          # accounts saved before this existed: use the entry bar
+        return last if last is not None else (self._pos.entry_time if self._pos else None)
+
     def on_bar(self, ts, o, h, l, c):
+        self.last_bar = ts
         tick = self.cfg.instrument.tick
         slip = self.cfg.slippage_ticks_market * tick
         if self._pending and not self._pos:

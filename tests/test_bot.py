@@ -193,3 +193,40 @@ def test_scoreboard_compares_the_same_days(tmp_path):
     assert "| main | current rules (NY + London, trailing stop) | 1 | 1 | 100% | +500 | 39,500 |" in text
     assert text.count("| -200 |") == len(SHADOWS)
     assert "Main bot since it began: 2 trades, net -500." in text
+
+
+@pytest.mark.parametrize("old_pickle", [False, True], ids=["saved_last_bar", "account_saved_before_fix"])
+def test_restart_with_open_position_replays_missed_bars(pair, tmp_path, old_pickle):
+    """Dec 15: the Mac slept from midday until after 16:15 with a position open. The restarted bot must
+    replay the missed bars, so the trade still gets the 15:55 time exit (not held overnight)."""
+    import pickle
+    nq, es, htf = pair
+    day = nq.index[-1].normalize() - pd.Timedelta(days=7)
+    while not ((nq.index >= day + pd.Timedelta("16:00:00")) & (nq.index < day + pd.Timedelta("17:00:00"))).any():
+        day -= pd.Timedelta(days=1)                      # a weekday with bars past the close
+    entry_bar = nq.index[nq.index >= day + pd.Timedelta("10:25:00")][0]
+    asleep_at = nq.index[nq.index >= day + pd.Timedelta("12:00:00")][0]
+    broker, bot = _bot(tmp_path, max_contracts=10)
+    bot.last_bar = nq.index[nq.index < entry_bar][-1]
+    px = nq.close[bot.last_bar]
+    broker.place_bracket(1, 1, px - 5000, px + 5000)     # far stop and target: only the time exit can close it
+    for ts in nq.index[(nq.index >= entry_bar) & (nq.index <= asleep_at)]:
+        bot._step(ts, nq, es, htf, None)
+    assert broker.position() == 1
+    if old_pickle:
+        del broker.last_bar                              # account files from before this fix
+    saved = pickle.loads(pickle.dumps(broker))
+    cut = day + pd.Timedelta("16:50:00")
+    bot2 = TradingBot(saved, Config(), bot.bcfg)
+    bot2.on_bars(nq[nq.index <= cut], es[es.index <= cut], htf, None)
+    assert saved.position() == 0
+    t = saved.closed_trades()[-1]
+    assert t["exit_reason"] == "time" and t["exit_time"] == day + pd.Timedelta("15:55:00")
+    assert '"event": "resume"' in (tmp_path / "logs" / "journal.jsonl").read_text()
+
+
+def test_flat_restart_still_skips_history(pair, tmp_path):
+    nq, es, htf = pair
+    broker, bot = _bot(tmp_path)
+    bot.on_bars(nq, es, htf, None)
+    assert broker.last_bar == nq.index[-1] and broker.closed_trades() == []

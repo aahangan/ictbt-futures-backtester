@@ -49,6 +49,17 @@ def now_et():
     return pd.Timestamp.now(tz="America/New_York").tz_localize(None)
 
 
+def final_bars(feed, now, tries=10, wait_s=30):
+    """The last download before the scheduled stop. Yahoo outages are brief, so retry rather than give up."""
+    for i in range(tries):
+        try:
+            return feed.bars(now)
+        except Exception:
+            if i == tries - 1:
+                raise
+            time.sleep(wait_s)
+
+
 def replay(start, cfg, bcfg):
     from ictbt.data import load_pair
     nq, es, htf = load_pair(ROOT / "data")
@@ -162,7 +173,7 @@ def main():
             if args.until and now.strftime("%H:%M") >= args.until:
                 # first catch up on bars missed while the Mac slept, so an open trade still gets its 15:55 exit
                 try:
-                    nq, es, htf = feed.bars(now)
+                    nq, es, htf = final_bars(feed, now)
                     if len(nq):
                         bot.on_bars(nq, es, htf, now)
                         if shadows:

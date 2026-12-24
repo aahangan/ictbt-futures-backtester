@@ -230,3 +230,42 @@ def test_flat_restart_still_skips_history(pair, tmp_path):
     broker, bot = _bot(tmp_path)
     bot.on_bars(nq, es, htf, None)
     assert broker.last_bar == nq.index[-1] and broker.closed_trades() == []
+
+
+def test_early_close_days():
+    from datetime import date
+    from ictbt.holidays import early_closes
+    assert early_closes(2026) == {date(2026, *d) for d in [
+        (1, 19), (2, 16), (5, 25), (6, 19), (7, 3), (9, 7), (11, 26), (11, 27), (12, 24)]}
+    cfg = Config()
+    assert cfg.flat_minute(pd.Timestamp("2026-12-24 03:00")) == 12 * 60 + 45
+    assert cfg.flat_minute(pd.Timestamp("2026-12-23 03:00")) == 15 * 60 + 55
+
+
+def test_bot_closes_open_trade_before_an_early_close(tmp_path):
+    broker, bot = _bot(tmp_path)
+    idx = pd.date_range("2026-12-24 10:00", "2026-12-24 12:55", freq="5min")       # the session just ends
+    df = pd.DataFrame(dict(open=100.0, high=100.5, low=99.5, close=100.0, volume=1), index=idx)
+    broker.place_bracket(1, 1, 50.0, 200.0)
+    bot.halted = True                                   # manage the trade only; no new signals
+    bot.day, bot.last_bar = pd.Timestamp("2026-12-24"), idx[0]
+    bot._roll_day = lambda ts: None
+    bot.on_bars(df, df, df)
+    t = broker.closed_trades()[0]
+    assert t["exit_reason"] == "time" and t["exit_time"] == pd.Timestamp("2026-12-24 12:45")
+
+
+def test_final_download_retries_through_an_outage():
+    from run_bot import final_bars
+    class Feed:
+        calls = 0
+        def bars(self, now):
+            self.calls += 1
+            if self.calls < 3:
+                raise RuntimeError("outage")
+            return "bars"
+    f = Feed()
+    assert final_bars(f, None, wait_s=0) == "bars" and f.calls == 3
+    f.calls = -99
+    with pytest.raises(RuntimeError):
+        final_bars(f, None, tries=2, wait_s=0)

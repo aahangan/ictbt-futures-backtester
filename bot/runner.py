@@ -22,11 +22,6 @@ from ictbt.features import trading_day
 BAR = pd.Timedelta("5min")
 
 
-def _mins(hhmm):
-    h, m = hhmm.split(":")
-    return int(h) * 60 + int(m)
-
-
 @dataclass(frozen=True)
 class BotConfig:
     lookback_days: int = 60                # trailing 5m window handed to the engine: all Yahoo provides. Old unswept
@@ -115,7 +110,7 @@ class TradingBot:
 
         # 2. broker processes this bar (engine order: fill at open, then time exit or stop/target)
         n_before = len(self.broker.closed_trades())
-        if m >= _mins(self.cfg.flat_time) and self.broker.position():
+        if m >= self.cfg.flat_minute(ts) and self.broker.position():
             pos = self.broker.position()
             self.broker.flatten("time", ts, o - (1 if pos > 0 else -1) * slip)
         else:

@@ -170,7 +170,6 @@ def run(nq: pd.DataFrame, es: pd.DataFrame, cfg: Config = Config(), htf_src: Opt
     news_ts = np.array(sorted(news.values)) if news is not None and len(news) else np.array([], "datetime64[ns]")
 
     rnd = np.random.default_rng(cfg.random_seed)
-    flat = _mins(cfg.flat_time)
     # key opens: each window's open and 30 minutes later (NY: 09:30 and 10:00; London: 02:00 and 02:30)
     open_marks = {}
     for a, _ in cfg.windows:
@@ -262,7 +261,7 @@ def run(nq: pd.DataFrame, es: pd.DataFrame, cfg: Config = Config(), htf_src: Opt
         # ---- 2. manage open position on this bar ----
         if pos is not None:
             d = pos.direction
-            if m >= flat and m < ETH_END or new_day:
+            if m >= cfg.flat_minute(idx[t]) and m < ETH_END or new_day:
                 close_pos(t, o[t] - d * cfg.slippage_ticks_market * tick, "time")
             else:
                 stop_hit = (l[t] <= pos.stop) if d > 0 else (h[t] >= pos.stop)

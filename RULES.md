@@ -62,7 +62,8 @@ The trade is skipped if the stop is wider than 4 ATR.
 It never reaches for a farther target.
 
 Exits: target is a limit order that fills only if price trades 1 tick through it. Stop is a market order: 1 tick of slippage, and it fills at the open if price gaps through.
-If the stop and target are both inside one bar, the stop is assumed. Any open position is flattened at 15:55.
+If the stop and target are both inside one bar, the stop is assumed. Any open position is flattened at 15:55
+(12:45 on US holidays with a midday futures close, such as Christmas Eve; see `ictbt/holidays.py`).
 
 ## Risk
 

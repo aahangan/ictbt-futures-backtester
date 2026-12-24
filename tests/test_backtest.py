@@ -232,3 +232,20 @@ def test_partial_take_profit_does_not_peek(pair):
     a = full.trades[full.trades.exit_time < cut][COLS + ["partial_qty"]].reset_index(drop=True)
     b = part.trades[part.trades.exit_reason != "eod_data"][COLS + ["partial_qty"]].reset_index(drop=True)
     pd.testing.assert_frame_equal(a, b)
+
+
+def test_backtest_is_flat_by_1245_on_early_close_days(pair):
+    from ictbt.holidays import is_early_close
+    nq, es, htf = pair
+    day = pd.Timestamp("2026-11-27")
+    if day not in nq.index.normalize():
+        pytest.skip("no early-close day in the data")
+    # random entries with far targets, so some trade is still open at midday
+    hit = 0
+    for seed in range(8):
+        cfg = Config(random_entries=True, random_entry_prob=0.5, random_seed=seed)
+        tr = run(nq, es, cfg, htf).trades
+        tr = tr[[is_early_close(t) for t in tr.entry_time]]
+        assert (tr.exit_time.dt.hour * 60 + tr.exit_time.dt.minute <= 12 * 60 + 45).all()
+        hit += len(tr)
+    assert hit > 0

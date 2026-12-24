@@ -5,6 +5,8 @@ See RULES.md for the plain-English version of each parameter.
 from dataclasses import dataclass, field, replace
 from typing import Optional, Tuple
 
+from .holidays import is_early_close
+
 
 LONDON_WINDOW = ("02:00", "05:00")      # ET; the London killzone
 
@@ -40,6 +42,7 @@ class Config:
     # the trading day runs 18:00-18:00 ET, so a London trade and an NY trade fall on the same day.
     extra_windows: Tuple[Tuple[str, str], ...] = ()
     flat_time: str = "15:55"                   # anything still open is closed at market
+    early_flat_time: str = "12:45"             # the same on early-close days (ictbt/holidays.py)
 
     # --- fills / costs ---
     slippage_ticks_market: int = 1             # market entries, stops, time exits
@@ -123,6 +126,10 @@ class Config:
     @property
     def windows(self) -> Tuple[Tuple[str, str], ...]:
         return (self.entry_window,) + tuple(self.extra_windows)
+
+    def flat_minute(self, ts) -> int:
+        """Minute of the day after which an open position is closed, on ts's date."""
+        return _m(self.early_flat_time if is_early_close(ts) else self.flat_time)
 
     def in_window(self, minute_of_day: int) -> bool:
         return any(_m(a) <= minute_of_day < _m(b) for a, b in self.windows)

@@ -19,6 +19,8 @@ from typing import List, Optional
 
 import pandas as pd
 
+from ictbt.engine import partial_exit, trailed_stop
+
 NY = "America/New_York"
 _seq = itertools.count()
 
@@ -66,7 +68,11 @@ class NinjaTraderFeed:
 
 class NinjaTraderBroker:
     """Same interface as PaperBroker. Entry = market order; once NinjaTrader reports the fill, a stop and a
-    target are placed as one OCO pair. Exits are then managed by NinjaTrader, not by this process."""
+    target are placed as one OCO pair. Exits are then managed by NinjaTrader, not by this process.
+
+    With a partial take profit (cfg.partial_r) the position is split into two OCO pairs, each with its own stop:
+    one takes profit at the partial price, the other at the full target. Every contract has a working stop from
+    the start, and filling the partial needs no action from this process."""
 
     def __init__(self, account: str, instrument: str, nt_dir: Optional[Path] = None,
                  fill_timeout_s: float = 15.0, stale_after_s: float = 30.0, poll_s: float = 0.25, cfg=None):
@@ -148,13 +154,20 @@ class NinjaTraderBroker:
             self._send("CLOSEPOSITION", self.account, self.instrument, "GTC")
             raise RuntimeError(f"entry not filled within {self.fill_timeout_s:.0f}s -- cancelled and flattened")
 
-        oco = f"{tag}OCO"
-        self._place(exit_side, qty, "STOPMARKET", stop=float(stop), oco=oco, order_id=f"{tag}S")
-        self._place(exit_side, qty, "LIMIT", limit=float(target), oco=oco, order_id=f"{tag}T")
         entry = float(st["avg_price"])
+        pq, partial_price = (0, None) if self.cfg is None else \
+            partial_exit(direction, qty, entry, float(stop), float(target), self.cfg)
+        # (order-id suffix, contracts, take-profit price): one OCO pair each. All stops go in before any target.
+        legs = ([("P", pq, partial_price)] if pq else []) + [("", qty - pq, float(target))]
+        for leg, n, _ in legs:
+            self._place(exit_side, n, "STOPMARKET", stop=float(stop), oco=f"{tag}OCO{leg}", order_id=f"{tag}S{leg}")
+        for leg, n, limit in legs:
+            self._place(exit_side, n, "LIMIT", limit=limit, oco=f"{tag}OCO{leg}", order_id=f"{tag}T{leg}")
         self._open = dict(direction=direction, qty=qty, entry=entry, stop=float(stop), target=target,
                           equity_at_entry=eq, **(meta or {}))
-        self._trail = dict(tag=tag, init_stop=float(stop), best=entry)
+        if pq:
+            self._open.update(partial_target=partial_price, partial_qty=0)     # partial_qty: closed so far
+        self._trail = dict(tag=tag, init_stop=float(stop), best=entry, partial=pq)
         return self._open
 
     def flatten(self, reason, ts=None, price=None):
@@ -166,20 +179,28 @@ class NinjaTraderBroker:
         self._record_close(ts, reason)
 
     def on_bar(self, ts, o, h, l, c):
-        cfg = self.cfg
-        if self._open and self.position() == 0:
+        if not self._open:
+            return
+        op, tr, d = self._open, self._trail, self._open["direction"]
+        held = abs(self.position())
+        if held == 0:
             self._record_close(ts, "bracket")
-        elif self._open and cfg is not None and cfg.trail_after_r is not None:
-            from ictbt.engine import trailed_stop
-            op, tr = self._open, self._trail
-            d = op["direction"]
-            tr["best"] = max(tr["best"], h) if d > 0 else min(tr["best"], l)
-            new = trailed_stop(d, op["entry"], tr["init_stop"], op["stop"], tr["best"], cfg)
-            if new != op["stop"]:
-                # CHANGE;;;;QTY;;LIMIT;STOP;;;ORDER ID;;  (NinjaTrader ATI): move the working stop order
-                self._send("CHANGE", None, None, None, int(op["qty"]), None, None, float(new), None, None,
-                           f"{tr['tag']}S", None, None)
-                op["stop"] = new
+            return
+        rest = op["qty"] - tr["partial"]
+        if tr["partial"]:
+            op["partial_qty"] = min(tr["partial"], op["qty"] - held)
+        if self.cfg is None:
+            return
+        tr["best"] = max(tr["best"], h) if d > 0 else min(tr["best"], l)
+        new = trailed_stop(d, op["entry"], tr["init_stop"], op["stop"], tr["best"], self.cfg)
+        if new != op["stop"]:
+            # move the working stops, sized to what is still held: a stop must never exceed the position
+            for leg, n in (("P", max(held - rest, 0)), ("", min(held, rest))):
+                if n:
+                    # CHANGE;;;;QTY;;LIMIT;STOP;;;ORDER ID;;  (NinjaTrader ATI)
+                    self._send("CHANGE", None, None, None, n, None, None, float(new), None, None,
+                               f"{tr['tag']}S{leg}", None, None)
+            op["stop"] = new
 
     def _record_close(self, ts, reason):
         if not self._open:

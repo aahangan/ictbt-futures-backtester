@@ -13,8 +13,12 @@ NinjaTrader chart + IctbtBridge indicator  ──bars, balance, position──�
 * **Entry:** a market order. When NinjaTrader reports the fill, the bot places a stop and a target as one OCO
   pair, so filling one cancels the other. If the entry doesn't fill within 15 seconds, the bot cancels it
   and flattens.
-* **After entry:** NinjaTrader and the broker manage the exits. The bot also flattens at 15:55 ET, and
-  whenever a file named `KILL` appears in the project folder.
+* **Half-off exits** (`--variant half_off_1r`): the position is split into two OCO pairs, each with its own stop.
+  Half takes profit at +1R; the rest aims for the full target with the trailing stop. Every contract has a working
+  stop from the start.
+* **After entry:** NinjaTrader and the broker manage the exits. The bot moves the trailing stop, flattens at 15:55 ET
+  (12:45 on early-close days), and
+  flattens whenever a file named `KILL` appears in the project folder.
 * **Safety:** the bot refuses to trade if the bridge's heartbeat is more than 30 seconds old, if the indicator is
   set to a different account or instrument, or if the account already holds a position.
 
@@ -80,6 +84,20 @@ several thousand bars.
 Run it through the 09:30–11:00 ET window for a few sessions. In NinjaTrader's **Orders** and **Positions** tabs,
 check that each entry gets a stop and a target, and that filling one cancels the other. Every decision is also logged
 to `bot_logs\journal.jsonl`.
+
+To run the `half_off_1r` rules (London and New York, half off at +1R):
+
+```bat
+.venv\Scripts\python run_bot.py --mode ninjatrader --account Sim101 --profile evaluation_fast --sessions both --variant half_off_1r
+```
+
+Check these on Sim101, because the tests can only imitate NinjaTrader:
+
+* Each entry gets **two stops and two targets**, and the two stops add up to the full position.
+* When the +1R target fills, only its own stop is cancelled. The other stop stays in place and then moves up.
+* **Partial fills:** if a target fills only some of its contracts, the contracts still held must still have a stop.
+  How NinjaTrader's OCO handles this hasn't been verified.
+* If the bot restarts mid-trade, the resting stops and targets stay in place, but it no longer trails that trade's stop.
 
 ## 8. A prop evaluation account
 

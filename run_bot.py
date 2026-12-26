@@ -7,6 +7,7 @@
     python run_bot.py --shadows                # paper, plus 4 shadow bots (one changed setting each, own accounts)
     python run_bot.py --mode ninjatrader --check            # NinjaTrader (Windows): show bridge status, no orders
     python run_bot.py --mode ninjatrader --account Sim101   # NinjaTrader's simulator account
+        ... --profile evaluation_fast --sessions both --variant half_off_1r     # half off at +1R
 
 Live (real money) is deliberately not one flag away. It needs all three:
     TRADOVATE_ENV=live in your environment, the --mode live flag, and typing the confirmation phrase.
@@ -24,6 +25,7 @@ import pandas as pd
 
 from bot.brokers import PaperBroker
 from bot.runner import BotConfig, TradingBot
+from bot.shadows import SHADOWS
 from ictbt.config import LONDON_WINDOW, Config
 
 ROOT = Path(__file__).resolve().parent
@@ -91,10 +93,15 @@ def main():
                     help="entry windows: ny (09:30-11:00 ET, default), london (02:00-05:00 ET) or both")
     ap.add_argument("--shadows", action="store_true",
                     help="paper mode: also run the shadow bots in bot/shadows.py on the same bars (own accounts)")
+    ap.add_argument("--variant", choices=list(SHADOWS), default=None,
+                    help="trade one of the shadow bots' rules instead (NinjaTrader or --replay), e.g. half_off_1r")
     args = ap.parse_args()
     load_dotenv()
     if args.shadows and args.mode != "paper":
         raise SystemExit("--shadows is for paper mode only.")
+    if args.variant and args.mode == "paper" and not args.replay:
+        raise SystemExit("--variant is for --mode ninjatrader or --replay: in paper mode it would mix with the main "
+                         "bot's saved account. Use --shadows to paper trade the variants.")
     if args.not_before and now_et().date() < pd.Timestamp(args.not_before).date():
         print(f"{now_et():%Y-%m-%d %H:%M} ET: scheduled to start on {args.not_before}; not running today.")
         return
@@ -103,12 +110,12 @@ def main():
         cfg = cfg.with_(entry_window=LONDON_WINDOW)
     elif args.sessions == "both":
         cfg = cfg.with_(extra_windows=(LONDON_WINDOW,))
+    if args.variant:
+        cfg = cfg.with_(**SHADOWS[args.variant][1])
     bcfg = BotConfig(log_dir=str(ROOT / "bot_logs"), kill_file=str(ROOT / "KILL"), max_contracts=max_contracts)
-    print(f"Risk profile: {args.profile}, entry windows (ET): "
+    print(f"Risk profile: {args.profile}{f', variant: {args.variant}' if args.variant else ''}, entry windows (ET): "
           + ", ".join(f"{a}-{b}" for a, b in cfg.windows))
 
-    if cfg.partial_r is not None:
-        raise SystemExit("The partial take profit is a backtest research option; the brokers don't support it yet.")
     if args.replay:
         return replay(args.replay, cfg, bcfg)
 
@@ -147,6 +154,8 @@ def main():
             print("LIVE MODE: this sends REAL orders with REAL money to your Tradovate account.")
             if input(f'Type "{CONFIRM}" to continue: ').strip() != CONFIRM:
                 raise SystemExit("Not confirmed. Exiting.")
+        if cfg.partial_r is not None:
+            raise SystemExit("The Tradovate broker doesn't support the partial take profit. Use --mode ninjatrader.")
         if cfg.trail_after_r is not None:
             raise SystemExit("The Tradovate broker can't move stops yet, and this profile uses a trailing stop. "
                              "Use --mode paper or --mode ninjatrader.")

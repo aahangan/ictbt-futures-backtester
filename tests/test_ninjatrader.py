@@ -22,7 +22,7 @@ class FakeNinjaTrader:
         self.base, self.fill, self.price = base, fill, price
         self.state = dict(account=ACCT, instrument=INSTR, cash_value=cash, net_liquidation=cash, realized_pnl=0.0,
                           position=0, avg_price=0.0)
-        self.lines = []
+        self.lines, self.working, self.lock = [], {}, threading.RLock()
         (base / "incoming").mkdir(parents=True)
         (base / "ictbt").mkdir()
         self.write()
@@ -41,6 +41,7 @@ class FakeNinjaTrader:
                 f.unlink()
                 self.lines.append(line)
                 parts = line.split(";")
+                self._work(parts)
                 if parts[0] == "PLACE" and parts[5] == "MARKET" and self.fill:
                     qty = int(parts[4]) * (1 if parts[3] == "BUY" else -1)
                     self.state.update(position=self.state["position"] + qty, avg_price=self.price)
@@ -48,6 +49,37 @@ class FakeNinjaTrader:
                     self.state.update(position=0, avg_price=0.0)
             self.write()
             time.sleep(0.02)
+
+    def _work(self, p):
+        """Keep resting stop/limit orders, as NinjaTrader would."""
+        with self.lock:
+            if p[0] == "PLACE" and p[5] != "MARKET":
+                self.working[p[10]] = dict(sign=1 if p[3] == "BUY" else -1, qty=int(p[4]), type=p[5],
+                                           price=float(p[6] or p[7]), oco=p[9])
+            elif p[0] == "CHANGE":
+                self.working[p[10]].update(qty=int(p[4]), price=float(p[7]))        # KeyError: order isn't working
+            elif p[0] == "CLOSEPOSITION":
+                self.working.clear()
+
+    def settle(self):
+        """Wait until every order file has been executed."""
+        time.sleep(0.1)
+        assert self.t.is_alive() and not list((self.base / "incoming").glob("oif*.txt"))
+
+    def trade_to(self, price):
+        """Move the market to `price`, filling resting orders (OCO partners are cancelled)."""
+        with self.lock:
+            for k in list(self.working):
+                w = self.working.get(k)
+                if w is None:
+                    continue
+                up = (w["sign"] > 0) == (w["type"] == "STOPMARKET")      # buy stops and sell limits fill on the way up
+                if (price >= w["price"]) if up else (price <= w["price"]):
+                    self.working = {i: x for i, x in self.working.items() if x["oco"] != w["oco"]}
+                    st = self.state
+                    st["cash_value"] += (w["price"] - st["avg_price"]) * -w["sign"] * w["qty"] * 2
+                    st["position"] += w["sign"] * w["qty"]
+        time.sleep(0.05)
 
     def close(self):
         self._stop = True
@@ -167,3 +199,77 @@ def test_trailing_stop_sends_change_for_the_stop_order(nt):
     assert len(change) == 1
     f = change[0].split(";")
     assert f[4] == "2" and f[7] == "21010.00" and f[10].endswith("S")
+
+
+def _half_off():
+    from bot.shadows import SHADOWS
+    from ictbt import Config
+    return Config.evaluation_fast().with_(**SHADOWS["half_off_1r"][1])
+
+
+@pytest.mark.parametrize("d", [1, -1], ids=["long", "short"])
+def test_half_off_protects_every_contract_then_banks_half_and_trails_the_rest(nt, d):
+    """Entry 21,000, 1R = 50 points, 5 contracts: 2 off at +1R, 3 run with the trailing stop."""
+    at = lambda pts: 21_000.0 + d * pts
+    bar = lambda ts, best, worst: b.on_bar(ts, at(0), max(at(best), at(worst)), min(at(best), at(worst)), at(best))
+    b = _broker(nt.base, cfg=_half_off())
+    b.place_bracket(d, 5, at(-50), at(200))
+    nt.settle()
+    w = {k[-2:].lstrip("0123456789"): v for k, v in nt.working.items()}
+    assert {k: (v["qty"], v["type"], v["price"]) for k, v in w.items()} == {
+        "SP": (2, "STOPMARKET", at(-50)), "S": (3, "STOPMARKET", at(-50)),
+        "TP": (2, "LIMIT", at(50)), "T": (3, "LIMIT", at(200))}
+    assert w["SP"]["oco"] == w["TP"]["oco"] != w["S"]["oco"] == w["T"]["oco"]
+    nt.trade_to(at(60))                                       # partial fills; its own stop is cancelled
+    assert b.position() == 3 * d and len(nt.working) == 2
+    bar("t1", 60, 0)
+    nt.settle()
+    change = [l.split(";") for l in nt.lines if l.startswith("CHANGE")]
+    assert [(c[4], c[7], c[10][-1]) for c in change] == [("3", f"{at(10):.2f}", "S")]     # only the runner's stop
+    nt.trade_to(at(10))                                       # trailed out
+    bar("t2", 10, 10)
+    assert b.position() == 0 and not nt.working
+    t = b.closed_trades()[0]
+    assert t["pnl"] == pytest.approx(2 * 50 * 2 + 3 * 10 * 2) and t["partial_qty"] == 2
+
+
+def test_half_off_full_stop_closes_every_contract(nt):
+    b = _broker(nt.base, cfg=_half_off())
+    b.place_bracket(1, 5, 20_950.0, 21_200.0)
+    nt.settle()
+    nt.trade_to(20_950.0)
+    b.on_bar("t1", 21_000, 21_000, 20_950, 20_950)
+    assert b.position() == 0 and not nt.working
+    assert b.closed_trades()[0]["pnl"] == pytest.approx(-5 * 50 * 2)
+
+
+def test_half_off_moves_both_stops_while_the_partial_is_unfilled(nt):
+    b = _broker(nt.base, cfg=_half_off())
+    b.place_bracket(1, 5, 20_950.0, 21_200.0)
+    nt.settle()
+    b.on_bar("t1", 21_000, 21_050, 21_000, 21_040)            # touched +1R, but the limit didn't fill
+    nt.settle()
+    stops = {k[-2:]: (v["qty"], v["price"]) for k, v in nt.working.items() if v["type"] == "STOPMARKET"}
+    assert sorted(stops.values()) == [(2, 21_000.0), (3, 21_000.0)]
+    nt.state["position"] = 4                                  # 1 of the 2 partial contracts fills
+    time.sleep(0.05)
+    b.on_bar("t2", 21_040, 21_060, 21_030, 21_050)
+    nt.settle()
+    assert sorted(v["qty"] for v in nt.working.values() if v["type"] == "STOPMARKET") == [1, 3]
+
+
+def test_half_off_with_one_contract_or_a_near_target_uses_one_bracket(nt):
+    b = _broker(nt.base, cfg=_half_off())
+    b.place_bracket(1, 1, 20_950.0, 21_200.0)
+    nt.settle()
+    assert len(nt.working) == 2
+    b.flatten("time")
+    b.place_bracket(1, 4, 20_950.0, 21_050.0)                 # full target is at +1R already
+    nt.settle()
+    assert sorted(v["qty"] for v in nt.working.values()) == [4, 4]
+
+
+def test_variant_is_refused_in_paper_mode():
+    p = subprocess.run([sys.executable, str(ROOT / "run_bot.py"), "--variant", "half_off_1r"],
+                       capture_output=True, text=True, cwd=ROOT, input="")
+    assert p.returncode != 0 and "mix with the main" in p.stderr

@@ -44,6 +44,19 @@ def trailed_stop(direction: int, entry: float, init_stop: float, stop: float, be
     return max(stop, new) if direction > 0 else min(stop, new)
 
 
+def partial_exit(direction: int, qty: int, entry: float, init_stop: float, target: float, cfg: Config):
+    """(contracts, limit price) of the partial take profit, or (0, None) if this trade has none: the option is
+    off, the position is too small to split, or the full target is closer. Shared like trailed_stop()."""
+    if cfg.partial_r is None:
+        return 0, None
+    n, tick = int(qty * cfg.partial_frac), cfg.instrument.tick
+    raw = entry + direction * cfg.partial_r * abs(entry - init_stop)
+    price = float((np.floor(raw / tick) if direction > 0 else np.ceil(raw / tick)) * tick)
+    if not 1 <= n < qty or (target - price) * direction <= 0:
+        return 0, None
+    return n, price
+
+
 @dataclass
 class Level:
     name: str
@@ -274,11 +287,8 @@ def run(nq: pd.DataFrame, es: pd.DataFrame, cfg: Config = Config(), htf_src: Opt
                 else:
                     # partial take profit, then the full target, in that order within the bar
                     if cfg.partial_r is not None and pos.partial_qty == 0:
-                        pq = int(pos.contracts * cfg.partial_frac)
-                        raw = pos.entry + d * cfg.partial_r * abs(pos.entry - pos.init_stop)
-                        ptgt = (np.floor(raw / tick) if d > 0 else np.ceil(raw / tick)) * tick
-                        if (1 <= pq < pos.contracts and (pos.target - ptgt) * d > 0
-                                and ((h[t] >= ptgt + tt) if d > 0 else (l[t] <= ptgt - tt))):
+                        pq, ptgt = partial_exit(d, pos.contracts, pos.entry, pos.init_stop, pos.target, cfg)
+                        if pq and ((h[t] >= ptgt + tt) if d > 0 else (l[t] <= ptgt - tt)):
                             px = max(ptgt, o[t]) if d > 0 else min(ptgt, o[t])
                             pos.partial_qty = pq
                             pos.partial_pnl = (px - pos.entry) * d * inst.point_value * pq - inst.commission_rt * pq

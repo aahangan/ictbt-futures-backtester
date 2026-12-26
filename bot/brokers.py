@@ -12,11 +12,10 @@ PaperBroker applies exactly the backtest's fill rules, so paper results are comp
 from dataclasses import dataclass, field
 from typing import List, Optional
 
-import numpy as np
 import pandas as pd
 
 from ictbt.config import Config
-from ictbt.engine import trailed_stop
+from ictbt.engine import partial_exit, trailed_stop
 
 
 @dataclass
@@ -115,14 +114,11 @@ class PaperBroker:
     # --- internals ---
     def _partial(self, pos, o, h, l, tt):
         """Optional partial take profit (cfg.partial_r), the backtest engine's rule exactly."""
-        cfg, tick, d = self.cfg, self.cfg.instrument.tick, pos.direction
-        if getattr(cfg, "partial_r", None) is None or pos.partial_qty:
+        cfg, d = self.cfg, pos.direction
+        if pos.partial_qty:
             return
-        pq = int(pos.qty * cfg.partial_frac)
-        raw = pos.entry + d * cfg.partial_r * abs(pos.entry - pos.init_stop)
-        ptgt = (np.floor(raw / tick) if d > 0 else np.ceil(raw / tick)) * tick
-        if (1 <= pq < pos.qty and (pos.target - ptgt) * d > 0
-                and ((h >= ptgt + tt) if d > 0 else (l <= ptgt - tt))):
+        pq, ptgt = partial_exit(d, pos.qty, pos.entry, pos.init_stop, pos.target, cfg)
+        if pq and ((h >= ptgt + tt) if d > 0 else (l <= ptgt - tt)):
             px = max(ptgt, o) if d > 0 else min(ptgt, o)
             inst = cfg.instrument
             pos.partial_qty = pq

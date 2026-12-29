@@ -24,7 +24,7 @@ BAR = pd.Timedelta("5min")
 
 @dataclass(frozen=True)
 class BotConfig:
-    lookback_days: int = 60                # trailing 5m window handed to the engine: all Yahoo provides. Old unswept
+    lookback_days: int = 365               # trailing 5m window handed to the engine: all the feed has. Old unswept
                                            # swings stay targets, so a shorter window can miss trades the backtest takes
     htf_lookback_days: int = 120
     max_daily_loss_pct: float = 0.02       # hard stop for the day, on top of the 2-trade rules; never set below

@@ -171,6 +171,9 @@ def run(nq: pd.DataFrame, es: pd.DataFrame, cfg: Config = Config(), htf_src: Opt
     eq = F.asof_values(eq_s, close_t, default=np.nan)
     first = idx[0] - pd.Timedelta(days=cfg.htf_fvg_target_days)
     htf_gaps = [g for g in F.htf_fvgs_with_fill(F.resample(src, "1h")) if g["start"] >= first]
+    htf_gaps.sort(key=lambda g: g["start"])
+    n_gaps, live_gaps = 0, []              # gaps started so far; those still unfilled and recent enough
+    gap_age = pd.Timedelta(days=cfg.htf_fvg_target_days)
 
     N = cfg.smt_lookback
     pl_nq = pd.Series(l).rolling(N).min().shift(1).values
@@ -357,8 +360,11 @@ def run(nq: pd.DataFrame, es: pd.DataFrame, cfg: Config = Config(), htf_src: Opt
                 touches[d][t].add("ote")
 
         now = close_t[t]
-        live_gaps = [g for g in htf_gaps if g["start"] <= now and (g["filled"] is None or g["filled"] > now)
-                     and now - g["start"] <= pd.Timedelta(days=cfg.htf_fvg_target_days)]
+        # time only moves forward, so a filled or expired gap never comes back
+        while n_gaps < len(htf_gaps) and htf_gaps[n_gaps]["start"] <= now:
+            live_gaps.append(htf_gaps[n_gaps])
+            n_gaps += 1
+        live_gaps = [g for g in live_gaps if (g["filled"] is None or g["filled"] > now) and now - g["start"] <= gap_age]
         if cfg.use_htf_fvg_confluence:
             for g in live_gaps:
                 if l[t] <= g["top"] and h[t] >= g["bottom"]:

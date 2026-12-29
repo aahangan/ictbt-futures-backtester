@@ -45,7 +45,8 @@ errors, send them over.
 ## 4. Open the chart the bot reads
 
 1. **New → Chart**. Instrument: the NQ front month (e.g. `NQ 03-27`), type **Minute**, value **5**,
-   **Days to load: 130**. The bot uses 60 days of 5m bars and 120 days of 1h bars.
+   **Days to load: 365** (130 at least). The bot uses up to a year of 5m bars, so more history lets it see
+   older price levels, and 120 days of 1h bars.
 2. Right-click the chart → **Indicators** → add **IctbtBridge** and set:
    * **ES instrument**: same expiry as the chart, e.g. `ES 03-27`.
    * **Account**: `Sim101` to start.

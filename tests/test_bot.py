@@ -269,3 +269,28 @@ def test_final_download_retries_through_an_outage():
     f.calls = -99
     with pytest.raises(RuntimeError):
         final_bars(f, None, tries=2, wait_s=0)
+
+
+def test_yahoo_feed_keeps_bars_older_than_yahoo_serves(monkeypatch, tmp_path):
+    from bot.feeds import YahooFeed, _clean
+    def bars(start, n, px, freq="5min"):
+        return _clean(pd.DataFrame(dict(Open=px, High=px, Low=px, Close=px, Volume=1.0),
+                                   index=pd.date_range(start, periods=n, freq=freq, tz="America/New_York")))
+    seed, store = tmp_path / "data", tmp_path / "bars"
+    seed.mkdir()
+    for n in ("NQ", "ES"):
+        d = bars("2026-08-19 10:00", 5, 1.0)
+        d.index = d.index.tz_localize("America/New_York").rename("ts")
+        d.to_csv(seed / f"{n}_5m.csv")
+    now = pd.Timestamp("2026-12-24 12:00")
+    def feed(start, px):
+        f = YahooFeed(history_dir=store, seed_dir=seed)
+        monkeypatch.setattr(f, "_dl", lambda sym, period, interval: bars(start, 4, px, "5min" if interval == "5m" else "1h"))
+        return f.bars(now)[0]
+    assert len(feed("2026-10-01 09:30", 2.0)) == 5 + 3                      # seed + download (newest is dropped)
+    (seed / "NQ_5m.csv").unlink()                                           # from now on the store is enough
+    nq = feed("2026-10-01 09:40", 3.0)                                      # a later start; Yahoo has moved on
+    assert nq.index[0] == pd.Timestamp("2026-08-19 10:00") and len(nq) == 5 + 5
+    assert nq.close["2026-10-01 09:35"] == 2.0 and nq.close["2026-10-01 09:40"] == 3.0     # download wins
+    (store / "NQ_5m.csv").write_text("garbage")                             # damaged: carry on with Yahoo's bars
+    assert len(feed("2026-10-01 09:40", 3.0)) == 3

@@ -294,3 +294,17 @@ def test_yahoo_feed_keeps_bars_older_than_yahoo_serves(monkeypatch, tmp_path):
     assert nq.close["2026-10-01 09:35"] == 2.0 and nq.close["2026-10-01 09:40"] == 3.0     # download wins
     (store / "NQ_5m.csv").write_text("garbage")                             # damaged: carry on with Yahoo's bars
     assert len(feed("2026-10-01 09:40", 3.0)) == 3
+
+
+def test_replay_never_writes_to_the_live_journal(pair, tmp_path, monkeypatch):
+    import run_bot
+    import ictbt.data
+    monkeypatch.setattr(ictbt.data, "load_pair", lambda *a, **k: pair)
+    live = tmp_path / "logs" / "journal.jsonl"
+    live.parent.mkdir()
+    live.write_text("live\n")
+    cfg = Config().with_(entry_window=("00:00", "00:00"))              # no entries: only the logging matters
+    for _ in range(2):
+        run_bot.replay(pair[0].index[-50], cfg, BotConfig(log_dir=str(live.parent), kill_file=str(tmp_path / "KILL")))
+    assert live.read_text() == "live\n"
+    assert (live.parent / "replay" / "journal.jsonl").read_text().count("new_day") == 1    # fresh each run

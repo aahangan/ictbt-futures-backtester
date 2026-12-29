@@ -16,6 +16,7 @@ Any NinjaTrader account other than a Sim account (e.g. a prop evaluation) likewi
 Stop at any time with Ctrl-C, or create a file named KILL in this folder: the bot flattens and exits.
 """
 import argparse
+import dataclasses
 import os
 import pickle
 import time
@@ -65,8 +66,12 @@ def final_bars(feed, now, tries=10, wait_s=30):
 def replay(start, cfg, bcfg):
     from ictbt.data import load_pair
     nq, es, htf = load_pair(ROOT / "data")
+    # its own log, fresh each time: replayed trades must never reach the live journal the scoreboard reads
+    log_dir = Path(bcfg.log_dir) / "replay"
+    (log_dir / "journal.jsonl").unlink(missing_ok=True)
+    log_dir.mkdir(parents=True, exist_ok=True)
     broker = PaperBroker(cfg)
-    bot = TradingBot(broker, cfg, bcfg)
+    bot = TradingBot(broker, cfg, dataclasses.replace(bcfg, log_dir=str(log_dir)))
     steps = nq.index[nq.index >= pd.Timestamp(start)]
     bot.last_bar = nq.index[nq.index < steps[0]][-1]
     for ts in steps:
